@@ -3,7 +3,7 @@
 - **日期**：2026-12-27（UTC+8）
 - **来源会话**：`conversation://8bedfd8c-e1e9-48ce-93e2-a8f84701baee`
 - **赛事主页**：`https://oshwhub.com/activities/ai-hardware-tool-ecosystem`（#嘉立创EDA AI生态热身赛）
-- **独立仓库落点**：`C:\Users\llll\orca\projects\lceda-fabgate`
+- **独立仓库落点**：`H:\DSH-Projects\lceda-fabgate`（已自 `C:\Users\llll\orca\projects\lceda-fabgate` 迁移并同步）
 
 ---
 
@@ -57,5 +57,5 @@
 
 ## 5. Day 1 仓库初始化与下一步
 
-- 已完成 `C:\Users\llll\orca\projects\lceda-fabgate` 独立项目目录创建、完整架构规划文档、3 份专项反例库、`SKILL.md`、可运行的跨平台 CLI 探测骨架（`detect` / `doctor`）与单元测试，并完成初始 Git 提交。
+- 已完成 `H:\DSH-Projects\lceda-fabgate` 独立项目目录创建与迁移、完整架构规划文档、3 份专项反例库、`SKILL.md`、可运行的跨平台 CLI 探测骨架（`detect` / `doctor`）与单元测试，并完成初始 Git 提交。
 - **下一步开发重点（Week 1）**：实现 `src/lceda_fabgate/wal_parser.py`（`.eprj3`/`.epro2`/`.esch2`/`.epcb2` WAL 墓碑折叠解析器）并在 Case 1 / Case 2 上与 `lceda-pro` 官方冷重开回读做 100% 一致性校验。

@@ -31,7 +31,7 @@
 
 ```powershell
 # 1. 进入仓库目录并设置 PYTHONPATH（或可编辑安装）
-cd C:\Users\llll\orca\projects\lceda-fabgate
+cd H:\DSH-Projects\lceda-fabgate
 pip install -e .
 
 # 2. 跨平台自动探测本机嘉立创 EDA CLI（兼容 lceda-pro / easyeda-pro）
