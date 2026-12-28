@@ -99,14 +99,22 @@ pytest -v
     --deviations cases/case3_defect_injection/deviations.json `
     --no-probe --markdown
   ```
-- **预期结果**：副本自动修复 `9` 项白名单缺陷并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF、Z 轴悬空开路等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
+- **预期结果**：副本自动执行 `8` 项白名单修复动作（消除 `12` 项 P0：`20 → 8`，克隆独立无钢网封装保护同封装实贴电阻锡膏）并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF、Z 轴悬空开路等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
 
 ---
 
-## 多模型厂商接入与同版本兼容评测（支持 14+ 全球厂商）
+## 项目功能演示视频（1080p 实测操作 + 异常分支演示）
 
-- **Agent 宿主接入**：将本仓库作为 Skill 挂载至 **Google Antigravity / Claude Code / Codex / Trae / DSH / QoderWork / WorkBuddy / 嘉立创专用 Agent**，宿主按 [SKILL.md](SKILL.md) 自动按需加载 `references/` 并调用 `lceda-fabgate` CLI。
-- **统一 API / 本地模型基准评测**：内置 4 协议零依赖适配器（`openai / anthropic / gemini / deepseek / moonshot / qwen / zhipu / minimax / doubao / xai / mistral / stepfun / yi / ollama`），锁定同一 Git Commit 与同一套 [cases/benchmark-suite.json](cases/benchmark-suite.json) 一键生成评测存证（详见 [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md)）：
+- **1080p 完整演示视频（含中文旁白与同步字幕）**：见 GitHub Release [`v0.4.0` — `LCEDA-FabGate-Demo-1080p.mp4`](https://github.com/ashllll/lceda-fabgate/releases/tag/v0.4.0)
+- **分镜时间轴与投稿简介说明**：见 [docs/demo-video-guide.md](docs/demo-video-guide.md)
+
+---
+
+## 多模型厂商接入与同版本兼容评测（同版本已实测通过 5 家厂商 + 内置 14 厂商协议适配）
+
+- **同版本实测通过存证（固定 Commit `23899ae` + 同套 Case 1/2/3，同厂商仅计 1 次）**：已在 **DSH (`DeepSeek Harness`)** 与 **Google Antigravity** 宿主上实测通过 **Google (`Gemini Helium`)**、**DeepSeek (`DeepSeek-V4.1-Flash`)**、**Moonshot AI (`Kimi K3.2 Flash`)**、**Meituan (`LongCat-2.5`)**、**Tencent (`Hunyuan Hy4.1 Flash`)** 共 **5 家独立模型厂商**，完整命令、会话 ID 与原始输出 SHA-256 存证见 [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md) 及 [evidence/models/](evidence/models/)。
+- **Agent 宿主接入**：将本仓库作为 Skill 挂载至 **DSH / Google Antigravity / Claude Code / Codex / Trae / QoderWork / WorkBuddy / 嘉立创专用 Agent**，宿主按 [SKILL.md](SKILL.md) 自动按需加载 `references/` 并调用 `lceda-fabgate` CLI。
+- **统一 API / 本地模型基准评测**：内置 4 协议零依赖适配器（`openai / anthropic / gemini / deepseek / moonshot / qwen / zhipu / minimax / doubao / xai / mistral / stepfun / yi / ollama`），锁定同一 Git Commit 与同一套 [cases/benchmark-suite.json](cases/benchmark-suite.json) 一键生成评测存证：
   ```powershell
   python -m lceda_fabgate benchmark --vendor deepseek --model deepseek-chat --suite cases/benchmark-suite.json
   python -m lceda_fabgate benchmark --vendor ollama --model qwen2.5:14b --suite cases/benchmark-suite.json
@@ -124,7 +132,8 @@ pytest -v
 | [references/](references/) | 电气（`pitfalls-electrical.md`）、CAM/DFM（`pitfalls-cam-dfm.md`）、机械与 SMT（`pitfalls-mechanical-smt.md`）反例库 |
 | [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（15 个模块 + 12 个 CLI 子命令） |
 | [cases/](cases/) | 3 组随仓可运行测试案例与多模型统一评测套件 `benchmark-suite.json` |
-| [docs/](docs/) | 架构设计、立项目标逐项验收表、双板经验映射与多模型评测矩阵 |
+| [evidence/models/](evidence/models/) | 锁定版本 `23899ae` 跨 5 家独立模型厂商（Google / DeepSeek / Moonshot / 美团 / 腾讯混元）实跑存证 |
+| [docs/](docs/) | 架构设计、立项目标逐项验收表、双板经验映射、多模型评测矩阵与演示视频指南 |
 | [tests/](tests/) | 自动化单元测试与三案例端到端回归测试套件 |
 
 ---
