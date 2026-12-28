@@ -191,6 +191,7 @@ class FabGateReport:
     gates: list[GateResult] = field(default_factory=list)
     autofix: AutofixSummary | None = None
     llm_reviews: list[LlmReviewRecord] = field(default_factory=list)
+    preview_artifacts: dict[str, str] = field(default_factory=dict)
     unverified_boundaries: list[str] = field(default_factory=list)
 
     @property
@@ -242,5 +243,6 @@ class FabGateReport:
             "gates": [g.to_dict() for g in self.gates],
             "autofix": self.autofix.to_dict() if self.autofix else None,
             "llm_reviews": [r.to_dict() for r in self.llm_reviews],
+            "preview_artifacts": dict(self.preview_artifacts),
             "unverified_boundaries": list(self.unverified_boundaries),
         }

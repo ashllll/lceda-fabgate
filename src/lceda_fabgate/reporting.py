@@ -158,6 +158,14 @@ def render_markdown_report(
     lines.append("")
 
     # Unverified boundaries
+    if report.preview_artifacts:
+        lines.append("## PCB 2D & 3D Visual Previews")
+        lines.append("")
+        for key, img_path in sorted(report.preview_artifacts.items()):
+            lines.append(f"- **{key}**: `{img_path}`")
+            lines.append(f"  ![{key}]({img_path})")
+        lines.append("")
+
     lines.append("## 7. Explicit Unverified Boundaries")
     lines.append("")
     if not report.unverified_boundaries:

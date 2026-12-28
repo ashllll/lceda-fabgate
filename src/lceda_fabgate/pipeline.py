@@ -90,6 +90,8 @@ def run_audit(
     probe_eda: bool = True,
     run_format_validate: bool = False,
     run_cold_reopen: bool = False,
+    allow_pcb_auto_nets: bool = False,
+    export_previews_dir: str | Path | None = None,
 ) -> FabGateReport:
     """Execute read-only Stage 0–4 (+ Stage 3 deterministic/LLM + optional Stage 5 CLI) audit."""
     proj = Path(project_path).resolve()
@@ -127,7 +129,11 @@ def run_audit(
 
     # Gate 2: Schematic WAL Hygiene & BOM Split Gate
     sch_fv = [r for r in fv_results if str(r.get("file", "")).lower().endswith(".esch2")]
-    g2 = run_schematic_gate(snapshot, format_validate_results=sch_fv)
+    g2 = run_schematic_gate(
+        snapshot,
+        format_validate_results=sch_fv,
+        allow_pcb_auto_nets=allow_pcb_auto_nets,
+    )
     gates.append(g2)
 
     # Gate 3: Electrical & Mechanical Zero-Trust Gate (Deterministic + optional Multi-Vendor LLM)
@@ -174,6 +180,17 @@ def run_audit(
             "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
         )
 
+    previews: dict[str, str] = {}
+    if export_previews_dir:
+        eff_runner = runner or EdaCliRunner()
+        if eff_runner.available:
+            try:
+                previews = eff_runner.export_2d_3d_previews(proj, export_previews_dir)
+            except Exception as exc:  # noqa: BLE001
+                unverified.append(f"2D/3D preview export failed: {exc}")
+        else:
+            unverified.append("2D/3D preview export skipped (EasyEDA Pro CLI unavailable).")
+
     return FabGateReport(
         project_name=snapshot.project_name,
         project_path=snapshot.root_path,
@@ -183,6 +200,7 @@ def run_audit(
         input_sha256=snapshot.input_sha256,
         gates=gates,
         llm_reviews=llm_records,
+        preview_artifacts=previews,
         unverified_boundaries=unverified,
     )
 
@@ -204,6 +222,8 @@ def run_autofix_pipeline(
     probe_eda: bool = True,
     run_format_validate: bool = False,
     run_cold_reopen: bool = False,
+    allow_pcb_auto_nets: bool = False,
+    export_previews: bool = False,
 ) -> tuple[FabGateReport, FabGateReport]:
     """Run before-audit -> isolated-copy whitelist autofix -> after-audit on the copy.
 
@@ -225,21 +245,43 @@ def run_autofix_pipeline(
         probe_eda=probe_eda,
         run_format_validate=run_format_validate,
         run_cold_reopen=False,
+        allow_pcb_auto_nets=allow_pcb_auto_nets,
     )
 
     summary = apply_safe_autofix(project_path, out_dir=out_dir, cpl_path=cpl_path)
     summary.before_p0_count = before_report.total_p0_findings
 
-    purified_cpl = Path(out_dir).resolve() / "CPL_SMT_ONLY.csv"
+    out_root = Path(out_dir).resolve()
+    purified_cpl = out_root / "CPL_SMT_ONLY.csv"
     after_cpl = purified_cpl if (cpl_path and purified_cpl.is_file()) else None
+    after_gerber: str | Path | None = None
 
-    # Never pass stale pre-fix Gerber as post-fix truth!
+    # In online cold-reopen mode, re-export fresh Gerber/CPL from the fixed copy BEFORE 3D previews!
+    if run_cold_reopen:
+        runner = EdaCliRunner()
+        if runner.available:
+            try:
+                mfg = runner.export_manufacture_artifacts(summary.copy_path, out_root / "mfg_after")
+                if mfg.get("gerber_zip"):
+                    after_gerber = mfg["gerber_zip"]
+                if mfg.get("cpl_csv") and after_cpl is None:
+                    filter_cpl_to_smt_only(
+                        mfg["cpl_csv"],
+                        snapshot=load_project(summary.copy_path),
+                        output_csv=purified_cpl,
+                    )
+                    if purified_cpl.is_file():
+                        after_cpl = purified_cpl
+            except Exception:  # noqa: BLE001
+                after_gerber = None
+
+    preview_dir = (out_root / "previews") if export_previews else None
     after_report = run_audit(
         summary.copy_path,
         datasheets_dir=datasheets_dir,
         checklist_path=checklist_path,
         manifest_path=manifest_path,
-        gerber_dir=None,
+        gerber_dir=after_gerber,
         cpl_path=after_cpl,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
@@ -249,8 +291,10 @@ def run_autofix_pipeline(
         probe_eda=probe_eda,
         run_format_validate=run_format_validate,
         run_cold_reopen=run_cold_reopen,
+        allow_pcb_auto_nets=allow_pcb_auto_nets,
+        export_previews_dir=preview_dir,
     )
-    if gerber_dir:
+    if gerber_dir and after_gerber is None:
         after_report.unverified_boundaries.append(
             "Pre-fix Gerber directory was intentionally excluded after autofix; re-export Gerber from the fixed copy to close CAM-02/CAM-05."
         )

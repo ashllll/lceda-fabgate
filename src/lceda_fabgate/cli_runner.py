@@ -20,6 +20,7 @@ Follows the `easyeda-cli` protocol strictly:
 
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 from contextlib import contextmanager
@@ -365,3 +366,173 @@ return out;
             findings=findings,
             metrics=val,
         )
+
+    def export_manufacture_artifacts(
+        self,
+        project_path: str | Path,
+        out_dir: str | Path,
+        *,
+        base_name: str = "FabGate_Export",
+    ) -> dict[str, str]:
+        """Export Gerber ZIP, BOM CSV, and CPL CSV in a dedicated headless session BEFORE any 3D WebGPU call."""
+        out = Path(out_dir).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        export_js = """
+const baseName = String((__CLI__.args && __CLI__.args.baseName) || 'FabGate_Export');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fileToB64 = async (f) => {
+  if (!f) return null;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+  return btoa(bin);
+};
+let proj = null;
+for (let i = 0; i < 40; i++) {
+  proj = await eda.dmt_Project.getCurrentProjectInfo();
+  if (proj && proj.uuid) break;
+  await sleep(250);
+}
+if (!proj || !proj.uuid) throw new Error('Project failed to load for manufacture export');
+await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
+if (!pcbs.length) throw new Error('No PCB document found in project');
+const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000).catch(() => false);
+await eda.dmt_EditorControl.activateDocument(tabId).catch(() => false);
+await sleep(400);
+
+const gerberF = await eda.pcb_ManufactureData.getGerberFile(
+  baseName,
+  false,
+  'mm',
+  { integerNumber: 4, decimalNumber: 5 },
+  {
+    metallicDrillingInformation: true,
+    nonMetallicDrillingInformation: true,
+    drillTable: true,
+    flyingProbeTestingFile: true,
+  }
+);
+const bomCsvF = await eda.pcb_ManufactureData.getBomFile('BOM_' + baseName, 'csv');
+const cplCsvF = await eda.pcb_ManufactureData.getPickAndPlaceFile('CPL_' + baseName, 'csv', 'mm');
+return {
+  gerberB64: await fileToB64(gerberF),
+  bomCsvB64: await fileToB64(bomCsvF),
+  cplCsvB64: await fileToB64(cplCsvF),
+};
+""".strip()
+
+        with self.headless_session(project_path) as sid:
+            val = self.invoke_js(sid, export_js, args={"baseName": base_name}, timeout_ms=150000)
+
+        written: dict[str, str] = {}
+        mapping = (
+            ("gerberB64", "gerber_zip", f"{base_name}_gerber.zip"),
+            ("bomCsvB64", "bom_csv", f"BOM_{base_name}.csv"),
+            ("cplCsvB64", "cpl_csv", f"CPL_{base_name}.csv"),
+        )
+        for js_key, out_key, fname in mapping:
+            b64_data = (val or {}).get(js_key)
+            if isinstance(b64_data, str) and b64_data:
+                fp = out / fname
+                fp.write_bytes(base64.b64decode(b64_data))
+                written[out_key] = str(fp).replace("\\", "/")
+        return written
+
+    def export_2d_3d_previews(
+        self,
+        project_path: str | Path,
+        out_dir: str | Path,
+    ) -> dict[str, str]:
+        """Export 2D finished preview and 3D render previews in an isolated disposable headless session."""
+        out = Path(out_dir).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        preview_js = """
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fileToB64 = async (f) => {
+  if (!f) return null;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+  return btoa(bin);
+};
+let proj = null;
+for (let i = 0; i < 40; i++) {
+  proj = await eda.dmt_Project.getCurrentProjectInfo();
+  if (proj && proj.uuid) break;
+  await sleep(250);
+}
+if (!proj || !proj.uuid) throw new Error('Project failed to load for 2D/3D preview');
+await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
+if (!pcbs.length) throw new Error('No PCB document found');
+const pcbTab = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000).catch(() => false);
+await eda.dmt_EditorControl.activateDocument(pcbTab).catch(() => false);
+await sleep(300);
+
+let pcb2dTopB64 = null;
+const tab2d = await eda.dmt_EditorControl.openPcb2DPreview(pcbTab);
+await eda.dmt_EditorControl.waitForDocumentReady(tab2d, 30000).catch(() => false);
+await eda.dmt_EditorControl.activateDocument(tab2d).catch(() => false);
+await sleep(1600);
+pcb2dTopB64 = await fileToB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab2d));
+await eda.dmt_EditorControl.closeDocument(tab2d).catch(() => false);
+
+let pcb3dTopB64 = null, pcb3dIsoB64 = null, pcb3dBottomB64 = null;
+const tab3d = await eda.dmt_EditorControl.openPcb3DPreview(pcbTab);
+await eda.dmt_EditorControl.waitForDocumentReady(tab3d, 30000).catch(() => false);
+await eda.dmt_EditorControl.activateDocument(tab3d).catch(() => false);
+let lastPt = -1;
+for (let i = 0; i < 14; i++) {
+  await sleep(800);
+  const eng = await eda.pcb_3DPreview.getEngineInfo().catch(() => null);
+  if (eng && eng.ptNum > 0 && eng.ptNum === lastPt && i >= 3) break;
+  if (eng) lastPt = eng.ptNum;
+}
+const cam = (await eda.pcb_3DPreview.getCamera().catch(() => null)) || {};
+const t = cam.target || { x: 1000, y: 1000, z: 30 };
+const dist = Math.max(Math.hypot((cam.position?.x || 3000) - t.x, (cam.position?.y || 3000) - t.y, (cam.position?.z || 3500) - t.z), 2800);
+
+pcb3dTopB64 = await fileToB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab3d));
+
+await eda.pcb_3DPreview.setCamera({
+  position: { x: t.x + dist * 0.55, y: t.y - dist * 0.65, z: t.z + dist * 0.72 },
+  target: t,
+  up: { x: -0.22, y: 0.84, z: 0.49 },
+  isOrth: false,
+}).catch(() => false);
+await sleep(1400);
+pcb3dIsoB64 = await fileToB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab3d));
+
+await eda.pcb_3DPreview.setCamera({
+  position: { x: t.x, y: t.y, z: t.z - dist },
+  target: t,
+  up: { x: 0, y: 1, z: 0 },
+  isOrth: false,
+}).catch(() => false);
+await sleep(1400);
+pcb3dBottomB64 = await fileToB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab3d));
+await eda.dmt_EditorControl.closeDocument(tab3d).catch(() => false);
+
+return { pcb2dTopB64, pcb3dTopB64, pcb3dIsoB64, pcb3dBottomB64 };
+""".strip()
+
+        with self.headless_session(project_path) as sid:
+            val = self.invoke_js(sid, preview_js, timeout_ms=180000)
+
+        written: dict[str, str] = {}
+        mapping = (
+            ("pcb2dTopB64", "pcb_2d_top", "pcb_2d_top.png"),
+            ("pcb3dTopB64", "pcb_3d_top", "pcb_3d_top.png"),
+            ("pcb3dIsoB64", "pcb_3d_iso", "pcb_3d_iso.png"),
+            ("pcb3dBottomB64", "pcb_3d_bottom", "pcb_3d_bottom.png"),
+        )
+        for js_key, out_key, fname in mapping:
+            b64_data = (val or {}).get(js_key)
+            if isinstance(b64_data, str) and b64_data:
+                fp = out / fname
+                fp.write_bytes(base64.b64decode(b64_data))
+                written[out_key] = str(fp).replace("\\", "/")
+        return written

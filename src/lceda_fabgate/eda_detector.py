@@ -60,17 +60,50 @@ def _candidate_paths() -> list[tuple[str, str, Path, bool]]:
         if which_path:
             _add(dist, edition, Path(which_path), True)
 
-    # 2. Well-known platform locations (read-only fallback)
+    # 2. Well-known platform locations + Windows Uninstall registry (read-only fallback)
     if sys_name == "windows":
         roots = [
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+            Path(os.environ.get("ProgramW6432", r"C:\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
         ]
+        folder_names = {
+            "lceda-pro": ("lceda-pro", "JLCEDA Pro", "JLCEDA-Pro"),
+            "easyeda-pro": ("easyeda-pro", "EasyEDA Pro", "EasyEDA-Pro"),
+        }
         for root in roots:
             if not str(root):
                 continue
             for dist, edition in DISTRIBUTIONS:
-                _add(dist, edition, root / dist / f"{dist}.exe", False)
+                for fname in folder_names[dist]:
+                    _add(dist, edition, root / fname / f"{dist}.exe", False)
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            reg_paths = (
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            )
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for rpath in reg_paths:
+                    try:
+                        with winreg.OpenKey(hive, rpath) as key:
+                            for idx in range(winreg.QueryInfoKey(key)[0]):
+                                try:
+                                    sub_name = winreg.EnumKey(key, idx)
+                                    with winreg.OpenKey(key, sub_name) as sub:
+                                        loc, _ = winreg.QueryValueEx(sub, "InstallLocation")
+                                        if loc:
+                                            loc_p = Path(str(loc).strip('"'))
+                                            for dist, edition in DISTRIBUTIONS:
+                                                _add(dist, edition, loc_p / f"{dist}.exe", False)
+                                except OSError:
+                                    continue
+                    except OSError:
+                        continue
+        except ImportError:
+            pass
     elif sys_name == "darwin":
         mac_map = [
             ("lceda-pro", "mainland", Path("/Applications/JLCEDA-Pro.app/Contents/MacOS/lceda-pro")),
@@ -89,6 +122,8 @@ def _candidate_paths() -> list[tuple[str, str, Path, bool]]:
 def _run_cli(executable: str, args: list[str], timeout: int = 20) -> tuple[int, str, str]:
     """Run an EasyEDA CLI command safely with UTF-8 decoding (no shell window)."""
     creationflags = 0x08000000 if platform.system().lower() == "windows" else 0
+    exe_parent = Path(executable).parent
+    cwd = str(exe_parent) if exe_parent.is_dir() else None
     proc = subprocess.run(
         [executable, *args],
         capture_output=True,
@@ -96,6 +131,7 @@ def _run_cli(executable: str, args: list[str], timeout: int = 20) -> tuple[int, 
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        cwd=cwd,
         creationflags=creationflags,
     )
     return proc.returncode, proc.stdout or "", proc.stderr or ""
@@ -141,6 +177,10 @@ def detect_eda_client(timeout: int = 20) -> EdaClientInfo:
             m = VERSION_RE.search(combined)
             if m:
                 version = m.group(1)
+            elif (exe_path.parent / "version").is_file():
+                raw_v = (exe_path.parent / "version").read_text(encoding="utf-8", errors="replace").strip()
+                if parse_version_tuple(raw_v):
+                    version = raw_v
             cli_capable = rc == 0 and ("Usage:" in combined or "doctor" in combined)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"Failed probing {exe_path}: {exc}")
@@ -175,7 +215,7 @@ def detect_eda_client(timeout: int = 20) -> EdaClientInfo:
         )
 
     return EdaClientInfo(
-        ok=bool(selected["cli_capable"]),
+        ok=bool(selected["cli_capable"] and selected["min_version_ok"]),
         distribution=selected["distribution"],
         edition=selected["edition"],
         executable=selected["executable"],

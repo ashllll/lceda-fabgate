@@ -115,6 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
     p_audit.add_argument("--format-validate", action="store_true", help="Run official `lceda-pro format validate --lenient`")
     p_audit.add_argument("--cold-reopen", action="store_true", help="Run fail-closed headless cold-reopen ERC/DRC via CLI")
+    p_audit.add_argument("--allow-pcb-auto-nets", action="store_true", help="Report PCB-only $xN* internal nets as observations")
+    p_audit.add_argument("--export-previews", help="Directory to export headless 2D & 3D PCB preview PNGs")
 
     # Full isolated-copy autofix + re-audit (Stage 0-5)
     p_fix = sub.add_parser("autofix", help="Clone to isolated copy, apply whitelist fixes, and re-audit")
@@ -131,6 +133,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
     p_fix.add_argument("--format-validate", action="store_true", help="Run official `lceda-pro format validate --lenient`")
     p_fix.add_argument("--cold-reopen", action="store_true", help="Verify fixed copy via headless cold-reopen ERC/DRC")
+    p_fix.add_argument("--allow-pcb-auto-nets", action="store_true", help="Report PCB-only $xN* internal nets as observations")
+    p_fix.add_argument("--export-previews", action="store_true", help="Export 2D & 3D PCB preview PNGs into <out>/previews/")
+
+    # Headless 2D + 3D preview exporter
+    p_prev = sub.add_parser("export-previews", help="Export headless 2D & 3D PCB preview PNGs via EasyEDA Pro CLI")
+    p_prev.add_argument("project", help="Path to .eprj3 manifest or project folder")
+    p_prev.add_argument("--out", required=True, help="Output directory for PNG previews")
 
     # Multi-vendor compatibility benchmark runner
     p_bench = sub.add_parser("benchmark", help="Run standardized multi-vendor benchmark suite and emit evidence")
@@ -277,6 +286,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,
             run_cold_reopen=args.cold_reopen,
+            allow_pcb_auto_nets=args.allow_pcb_auto_nets,
+            export_previews_dir=args.export_previews,
         )
         if args.out:
             write_reports(report, args.out)
@@ -300,6 +311,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,
             run_cold_reopen=args.cold_reopen,
+            allow_pcb_auto_nets=args.allow_pcb_auto_nets,
+            export_previews=args.export_previews,
         )
         json_p, md_p = write_reports(after, args.out, before_report=before)
         if args.markdown:
@@ -312,6 +325,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             _print_json(payload)
         return 0 if after.release_allowed else 1
+
+    if args.command == "export-previews":
+        runner = EdaCliRunner()
+        written = runner.export_2d_3d_previews(args.project, args.out)
+        _print_json({"ok": bool(written), "previews": written})
+        return 0 if written else 1
 
     if args.command == "benchmark":
         suite_data = json.loads(Path(args.suite).read_text(encoding="utf-8"))
