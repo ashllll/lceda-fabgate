@@ -12,3 +12,11 @@
 *.GTS   text eol=lf
 *.gko   text eol=lf
 *.GKO   text eol=lf
+
+# Keep binary and SHA-256-verified fixture assets byte-for-byte intact across all OSes
+*.pdf   binary
+*.PDF   binary
+*.zip   binary
+*.png   binary
+*.xlsx  binary
+*.epro2 binary
