@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SUPPORTED_DOC_SUFFIXES = {".esch2", ".epcb2", ".epan2"}
+SUPPORTED_DOC_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".epru"}
 MANIFEST_SUFFIXES = {".eprj3", ".eprj2", ".eprj"}
 IGNORED_DIR_TOKENS = {"backup", "backups", "evidence", ".work", ".git", "__pycache__"}
 MIL_TO_MM = 0.0254
@@ -1031,8 +1031,23 @@ def load_project(target_path: str | Path) -> ProjectSnapshot:
     if root_path.is_file():
         if root_path.suffix.lower() == ".epro2" or zipfile.is_zipfile(root_path):
             with zipfile.ZipFile(root_path, "r") as zf:
-                for name in sorted(zf.namelist()):
-                    if Path(name).suffix.lower() in SUPPORTED_DOC_SUFFIXES:
+                names = sorted(zf.namelist())
+                for name in names:
+                    p_entry = Path(name)
+                    if _is_ignored_path(p_entry.parts):
+                        continue
+                    if p_entry.suffix.lower() in MANIFEST_SUFFIXES or p_entry.name.lower() == "project2.json":
+                        try:
+                            mf_obj = json.loads(zf.read(name).decode("utf-8", errors="replace"))
+                            if isinstance(mf_obj, dict) and mf_obj.get("name"):
+                                project_name = str(mf_obj["name"]).strip() or project_name
+                        except Exception:  # noqa: BLE001
+                            pass
+                for name in names:
+                    p_entry = Path(name)
+                    if _is_ignored_path(p_entry.parts):
+                        continue
+                    if p_entry.suffix.lower() in SUPPORTED_DOC_SUFFIXES:
                         raw = zf.read(name).decode("utf-8", errors="replace")
                         documents.append(fold_wal_stream(raw, source_file=name))
         else:

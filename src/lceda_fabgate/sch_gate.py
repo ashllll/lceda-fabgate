@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .models import Finding, GateResult
-from .wal_parser import ComponentMeta, ProjectSnapshot, WalDocument
+from .wal_parser import ComponentMeta, ProjectSnapshot, WalDocument, WalSubDocument
 
 AUTO_NET_RE = re.compile(r"^\$\d+N\d+$", re.IGNORECASE)
 PLACEHOLDER_MPNS = {"", "-", "--", "NA", "N/A", "NC", "DNP", "TBD", "NONE", "NULL"}
@@ -131,6 +131,85 @@ def find_bom_value_splits(components: list[ComponentMeta]) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _extract_symbol_pins(sym_doc: WalSubDocument) -> tuple[set[str], int, int]:
+    """Return `(pin_numbers, total_pins, undefined_type_pins)` from an embedded SYMBOL subdoc."""
+    pins = sym_doc.by_type("PIN")
+    if not pins:
+        return set(), 0, 0
+    pin_ids = {p.record_id for p in pins}
+    pin_nums: set[str] = set()
+    undefined_cnt = 0
+    for attr in sym_doc.by_type("ATTR"):
+        ap = attr.payload
+        parent = str(ap.get("parentId") or "")
+        if parent not in pin_ids:
+            continue
+        key = str(ap.get("key") or ap.get("name") or "").strip().lower()
+        val = str(ap.get("value") or "").strip()
+        if key == "pin number" and val and val.upper() != "NC":
+            pin_nums.add(val)
+        elif key == "pin type" and val.lower() in {"", "undefined", "unspecified"}:
+            undefined_cnt += 1
+    return pin_nums, len(pins), undefined_cnt
+
+
+def _audit_symbol_to_footprint_pin2pad(snapshot: ProjectSnapshot) -> tuple[list[Finding], int]:
+    """Detect `SCH-PIN2PAD-01`: schematic SYMBOL pins missing from bound FOOTPRINT pads."""
+    symbols: dict[str, WalSubDocument] = {}
+    footprints: dict[str, WalSubDocument] = {}
+    for doc in snapshot.documents:
+        symbols.update(doc.subdocs_by_type("SYMBOL"))
+        footprints.update(doc.subdocs_by_type("FOOTPRINT"))
+
+    findings: list[Finding] = []
+    undefined_ic_pins = 0
+    for comp in snapshot.sch_components:
+        if not comp.add_into_pcb or not comp.symbol_uuid:
+            continue
+        sym_doc = symbols.get(comp.symbol_uuid)
+        if sym_doc is None:
+            continue
+        sym_pins, _, undef_cnt = _extract_symbol_pins(sym_doc)
+        if (comp.designator or "").upper().startswith("U"):
+            undefined_ic_pins += undef_cnt
+        if not sym_pins or not comp.footprint_uuid:
+            continue
+        fp_doc = footprints.get(comp.footprint_uuid)
+        if fp_doc is None:
+            continue
+        fp_pads = {
+            str(p.payload.get("num") or "").strip()
+            for p in fp_doc.by_type("PAD")
+            if str(p.payload.get("num") or "").strip()
+        }
+        if not fp_pads:
+            continue
+        missing_on_fp = sorted(sym_pins - fp_pads)
+        if missing_on_fp:
+            findings.append(
+                Finding(
+                    rule_id="SCH-PIN2PAD-01",
+                    severity="P0",
+                    category="symbol_footprint_parity",
+                    message=(
+                        f"Component {comp.designator or comp.record_id} ({comp.value}) has SYMBOL pin(s) "
+                        f"{missing_on_fp} missing from bound FOOTPRINT '{comp.footprint}' pads {sorted(fp_pads)} "
+                        "(causes PIN2PAD ERC error)."
+                    ),
+                    location=comp.source_file,
+                    designator=comp.designator or None,
+                    evidence={
+                        "symbol_uuid": comp.symbol_uuid,
+                        "footprint_uuid": comp.footprint_uuid,
+                        "symbol_pins": sorted(sym_pins),
+                        "footprint_pads": sorted(fp_pads),
+                        "missing_on_footprint": missing_on_fp,
+                    },
+                )
+            )
+    return findings, undefined_ic_pins
 
 
 def _audit_5unit_grid(doc: WalDocument, comps: list[ComponentMeta]) -> list[Finding]:
@@ -274,9 +353,29 @@ def run_schematic_gate(
             else:
                 findings.append(item)
 
+    # Multiple active PCB documents ambiguity guard (prevents stale PCB backups from merging)
+    pcb_docs = snapshot.pcb_documents()
+    if len(pcb_docs) > 1:
+        pcb_files = [d.source_file for d in pcb_docs]
+        findings.append(
+            Finding(
+                rule_id="SCH-MULTI-PCB-01",
+                severity="P0",
+                category="project_structure",
+                message=(
+                    f"Project contains {len(pcb_docs)} active PCB documents {pcb_files}; "
+                    "isolate or remove historical PCB copies to prevent ambiguous BOM/CAM merging."
+                ),
+                evidence={"pcb_files": pcb_files},
+            )
+        )
+
+    pin2pad_findings, undefined_ic_pins = _audit_symbol_to_footprint_pin2pad(snapshot)
+    findings.extend(pin2pad_findings)
+
     # SCH <-> PCB component designator synchronization parity
     sync_diff_count = 0
-    if sch_docs and snapshot.pcb_documents():
+    if sch_docs and len(pcb_docs) == 1:
         sch_des = {
             c.designator
             for c in snapshot.sch_components
