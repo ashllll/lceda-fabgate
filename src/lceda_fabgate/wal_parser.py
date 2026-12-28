@@ -647,12 +647,18 @@ def _extract_sch_components(
             return _extract_attr_str(dev_attrs, *keys)
 
         designator = _get_str("Designator", "designator") or str(p.get("designator") or "")
-        # Do not treat template strings like "={Value}" as literal values unless explicit
+        # Evaluate EasyEDA Pro `={AttrName}` template expressions (e.g. `={Manufacturer Part}`, `={Value}`)
         raw_val = _get_str("Value", "value")
         if not raw_val:
             fallback_name = _get_str("Comment", "Name")
-            if fallback_name and not fallback_name.startswith("={"):
-                raw_val = fallback_name
+            if fallback_name:
+                tmpl = None
+                if fallback_name.startswith("={") and fallback_name.endswith("}"):
+                    tmpl = fallback_name[2:-1].strip()
+                if tmpl:
+                    raw_val = _get_str(tmpl) if tmpl not in ("Comment", "Name") else ""
+                else:
+                    raw_val = fallback_name
 
         supplier_part = _get_str("Supplier Part", "LCSC Part", "LCSC", "supplierPart")
         mfg_part = _get_str("Manufacturer Part", "MPN", "manufacturerPart")

@@ -1,39 +1,97 @@
-"""Gate 4: CAM-level strict DFM scanner & EasyEDA Pro 4.1.140 engine pitfall gate.
+"""Gate 4A: CAM-level strict DFM scanner & EasyEDA Pro 4.1.140 engine pitfall gate.
 
 Dual-source deterministic verification:
-1. PCB WAL source checks (`.epcb2` folded records):
-   - `CAM-02`: THT / pogo / DNP pads missing `-3937.008 mil` paste closure sentinel.
-   - `CAM-03`: Large EP (>=2.0 mm²) or HotRod QFN slender power pad unsegmented paste.
-   - `CAM-04`: 4.1.140 power copper pour `trackConnectMode != 0`, `singleLayerPadModel != 1`,
-     or duplicate pour priorities.
-   - `CAM-06`: Bottom silkscreen (`layerId == 4`) `mirror == True` inverted text.
-   - `CAM-07`: Zero-dimension `padType == "NONE"` zombie mounting pads.
-   - `CAM-08`: Asymmetric `LAYER_PHYS` physical stackup thicknesses.
-2. Gerber (RS-274X) & Excellon drill (`.DRL`) geometric checks (when `gerber_dir` given):
-   - `CAM-02`: `.GTP`/`.GBP` paste apertures overlapping THT/pogo/DNP drill or pad coordinates.
-   - `CAM-05`: Untented/non-plugged via drills falling inside `.GTS`/`.GBS` solder mask openings.
+1. PCB WAL source checks (`.epcb2` multi-`DOCHEAD` folded records & instantiated `placed_pads`):
+   - `CAM-02`: THT / pogo / DNP pads on SMD layers missing `-3937.008 mil` paste closure
+     sentinel, OR DNP/THT footprints containing explicit `layerId in (7, 8)` paste `FILL`s.
+   - `CAM-03`: Large EP (`>= 2.0 mm²` on `U*`/`Q*`) or HotRod QFN slender power bar
+     unsegmented (passes cleanly when pad paste is closed via `-3937.008 mil` and
+     `footprint_paste_fill_count >= 2` custom `layerId=7/8` windows exist).
+   - `CAM-04`: 4.1.140 `RULE["RULE","COPPER","copperRegion"]` `track` `"NON_CONNECT"`
+     0.20 mm moat trap, duplicate `POUR.order` on the same layer, or local power pour
+     `order >= max(same-layer GND pour order)` (plus legacy `POUR.trackConnectMode` check).
+   - `CAM-06`: Bottom silkscreen (`layerId == 4`) `STRING` or visible `ATTR` with
+     `mirror == True` (double-mirror inverted Gerber text).
+   - `CAM-07`: Zero-dimension `padType == "NONE"` free zombie mounting pads.
+   - `CAM-08`: Asymmetric structural `LAYER_PHYS` dielectric/copper stackup thicknesses.
+2. RS-274X Gerber (dir or `.zip`) & Excellon drill (`.DRL`) geometric checks:
+   - Supports `%FS[LT][AI]X..Y..*%`, `%AMRoundRect` & primitive `C/R/O/P` apertures,
+     `D03` flashes, `G36/G37` region polygons, `D01` (`G01/G02/G03`) draws, `%LPD/%LPC`
+     polarity, Excellon `METRIC/INCH` `LZ/TZ` + `G85` slots + file-role split (`Via`/`PTH`/`NPTH`).
+   - Bidirectional `.GTP/.GBP` gate:
+     * `CAM-02-MISSING-PASTE`: Populated electrical SMD pads with `0.000 mm²` paste overlap.
+     * `CAM-02`: THT drills OR DNP SMD pads with `> 0.000 mm²` paste overlap.
+   - `CAM-05`: Via drills (`Via.DRL`) falling inside `.GTS`/`.GBS` solder mask openings.
+   - `CAM-07-NPTH`: Pure M3/mounting `NPTH` holes (`>= 2.0 mm`) with copper encroachment
+     inside `R_hole + 0.22 mm`.
+   - `CAM-08-SLOT`: Internal `.GKO` thermal/creepage slots narrower than `1.00 mm`.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import zipfile
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .models import Deviation, Finding, GateResult
-from .wal_parser import ComponentMeta, ProjectSnapshot, WalDocument, pad_dimensions_mm, pad_has_real_hole
+from .wal_parser import (
+    MIL_TO_MM,
+    ComponentMeta,
+    PlacedPad,
+    ProjectSnapshot,
+    WalDocument,
+    pad_dimensions_mm,
+    pad_has_real_hole,
+)
 
 PASTE_DISABLE_SENTINEL_MIL = -3937.008
-MIL_TO_MM = 0.0254
 POWER_NET_HINTS = ("VIN", "VBUS", "VCC", "VDD", "GND", "PGND", "SW", "VOUT", "5V", "12V", "3V3", "VBAT")
+
+
+@dataclass(frozen=True)
+class GerberShape:
+    """Axis-aligned + polygon geometry primitive extracted from an RS-274X layer."""
+
+    kind: str  # "FLASH_C" | "FLASH_R" | "REGION" | "LOOP"
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    cx: float
+    cy: float
+    area_mm2: float
+    layer_file: str
+    dark: bool = True
+
+    @property
+    def width_mm(self) -> float:
+        return max(0.0, self.x2 - self.x1)
+
+    @property
+    def height_mm(self) -> float:
+        return max(0.0, self.y2 - self.y1)
+
+    def overlaps_box(self, bx1: float, by1: float, bx2: float, by2: float) -> bool:
+        return not (self.x2 < bx1 or bx2 < self.x1 or self.y2 < by1 or by2 < self.y1)
+
+    def contains_point(self, px: float, py: float, margin_mm: float = 0.0) -> bool:
+        if self.kind == "FLASH_C":
+            r = max(self.width_mm, self.height_mm) / 2.0
+            return math.hypot(px - self.cx, py - self.cy) <= (r + margin_mm)
+        return (self.x1 - margin_mm) <= px <= (self.x2 + margin_mm) and (
+            self.y1 - margin_mm
+        ) <= py <= (self.y2 + margin_mm)
 
 
 @dataclass(frozen=True)
 class GerberAperture:
     code: str
-    shape: str  # "C" | "R" | "O"
+    shape: str  # "C" | "R"
     w_mm: float
     h_mm: float
 
@@ -46,105 +104,280 @@ class GerberAperture:
 
 
 @dataclass(frozen=True)
-class GerberFlash:
-    x_mm: float
-    y_mm: float
-    aperture: GerberAperture
-    layer_file: str
-
-    def contains_point(self, px: float, py: float, radius_mm: float = 0.0) -> bool:
-        dx = abs(px - self.x_mm)
-        dy = abs(py - self.y_mm)
-        if self.aperture.shape == "C":
-            return math.hypot(dx, dy) <= (self.aperture.w_mm / 2.0 + radius_mm)
-        return dx <= (self.aperture.w_mm / 2.0 + radius_mm) and dy <= (
-            self.aperture.h_mm / 2.0 + radius_mm
-        )
-
-
-@dataclass(frozen=True)
 class DrillHit:
     x_mm: float
     y_mm: float
     diameter_mm: float
-    plated: bool
+    role: str  # "VIA" | "PTH" | "NPTH"
     source_file: str
+    x2_mm: float | None = None
+    y2_mm: float | None = None
 
 
-def parse_gerber_flashes(path: Path) -> list[GerberFlash]:
-    """Minimal pure-Python RS-274X parser extracting aperture definitions and D03 flashes."""
-    text = path.read_text(encoding="utf-8", errors="replace")
-    unit_scale = 1.0  # mm default
-    int_digits, dec_digits = 4, 4
-    apertures: dict[str, GerberAperture] = {}
-    flashes: list[GerberFlash] = []
+def _scale_gerber_coord(raw: str, int_digits: int, dec_digits: int, trailing_omitted: bool, unit_scale: float) -> float:
+    s = raw.strip()
+    sign = -1.0 if s.startswith("-") else 1.0
+    if s.startswith(("+", "-")):
+        s = s[1:]
+    if not s:
+        return 0.0
+    if "." in s:
+        return sign * float(s) * unit_scale
+    if trailing_omitted:
+        total = int_digits + dec_digits
+        s = s.ljust(total, "0")
+    return sign * (int(s) / float(10**dec_digits)) * unit_scale
 
-    if "%MOIN*%" in text:
-        unit_scale = 25.4
-    elif "%MOMM*%" in text:
-        unit_scale = 1.0
 
-    fs_m = re.search(r"%FS[LT][AI]X(\d)(\d)Y(\d)(\d)\*%", text)
+def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], list[GerberShape]]:
+    """Parse RS-274X flashes, RoundRect macros, G36/G37 regions, and closed D01 loops.
+
+    Returns `(filled_shapes, stroke_loops)` where `stroke_loops` captures `.GKO` outlines/slots.
+    """
+    unit_scale = 25.4 if "%MOIN*%" in text else 1.0
+    x_int, x_dec, y_int, y_dec = 4, 4, 4, 4
+    trailing = False
+
+    fs_m = re.search(r"%FS([LT])([AI])X(\d)(\d)Y(\d)(\d)\*%", text)
     if fs_m:
-        int_digits, dec_digits = int(fs_m.group(1)), int(fs_m.group(2))
+        trailing = fs_m.group(1) == "T"
+        x_int, x_dec = int(fs_m.group(3)), int(fs_m.group(4))
+        y_int, y_dec = int(fs_m.group(5)), int(fs_m.group(6))
 
-    # Parse %ADD10C,0.9000*% or %ADD11R,1.2000X0.8000*%
-    for m in re.finditer(r"%ADD(\d+)([CRO]),([0-9.]+)(?:X([0-9.]+))?[^*]*\*%", text):
+    apertures: dict[str, GerberAperture] = {}
+    for m in re.finditer(r"%ADD(\d+)([A-Za-z0-9_]+),([^*]+)\*%", text):
         code = f"D{m.group(1)}"
-        shape = m.group(2)
-        w = float(m.group(3)) * unit_scale
-        h = float(m.group(4)) * unit_scale if m.group(4) else w
-        apertures[code] = GerberAperture(code=code, shape=shape, w_mm=w, h_mm=h)
+        atype = m.group(2)
+        params_raw = m.group(3)
+        parts = [float(x) for x in re.split(r"[Xx]", params_raw) if x.strip()]
+        if not parts:
+            continue
+        if atype == "C":
+            d = parts[0] * unit_scale
+            apertures[code] = GerberAperture(code=code, shape="C", w_mm=d, h_mm=d)
+        elif atype in ("R", "O"):
+            w = parts[0] * unit_scale
+            h = (parts[1] if len(parts) >= 2 else parts[0]) * unit_scale
+            apertures[code] = GerberAperture(code=code, shape="R", w_mm=w, h_mm=h)
+        elif atype == "P":
+            d = parts[0] * unit_scale
+            apertures[code] = GerberAperture(code=code, shape="C", w_mm=d, h_mm=d)
+        elif "roundrect" in atype.lower() and len(parts) >= 5:
+            # EasyEDA Pro %AMRoundRect: $1=corner_diameter, ($2,$3) & ($4,$5) & (-$2,-$3) & (-$4,-$5)
+            cd = abs(parts[0]) * unit_scale
+            xs = [parts[1] * unit_scale, parts[3] * unit_scale, -parts[1] * unit_scale, -parts[3] * unit_scale]
+            ys = [parts[2] * unit_scale, parts[4] * unit_scale, -parts[2] * unit_scale, -parts[4] * unit_scale]
+            w = (max(xs) - min(xs)) + cd
+            h = (max(ys) - min(ys)) + cd
+            apertures[code] = GerberAperture(code=code, shape="R", w_mm=w, h_mm=h)
+        else:
+            d = abs(parts[0]) * unit_scale
+            apertures[code] = GerberAperture(code=code, shape="R", w_mm=max(d, 0.1), h_mm=max(d, 0.1))
 
-    divisor = float(10**dec_digits)
+    # Tokenize preserving %LPD*% / %LPC*% polarity markers while dropping other %...% blocks
+    def _polar_repl(match: re.Match[str]) -> str:
+        blk = match.group(0).upper()
+        if blk.startswith("%LPC"):
+            return " __POL_CLEAR__* "
+        if blk.startswith("%LPD"):
+            return " __POL_DARK__* "
+        return ""
+
+    body = re.sub(r"%[^%]*%", _polar_repl, text)
+    shapes: list[GerberShape] = []
+    loops: list[GerberShape] = []
+
     cur_ap: GerberAperture | None = None
     cur_x = 0.0
     cur_y = 0.0
+    cur_op = "01"
+    in_region = False
+    dark = True
+    region_pts: list[tuple[float, float]] = []
+    stroke_pts: list[tuple[float, float]] = []
 
-    # Strip RS-274X extended parameter blocks (%...%) before parsing D-code commands
-    body = re.sub(r"%[^%]*%", "", text)
+    def _flush_loop(pts: list[tuple[float, float]], target: list[GerberShape], kind: str) -> None:
+        if len(pts) < 3:
+            return
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        x1, x2 = min(xs), max(xs)
+        y1, y2 = min(ys), max(ys)
+        area = max(0.0, (x2 - x1) * (y2 - y1))
+        if area > 1e-6:
+            target.append(
+                GerberShape(
+                    kind=kind,
+                    x1=x1,
+                    y1=y1,
+                    x2=x2,
+                    y2=y2,
+                    cx=(x1 + x2) / 2.0,
+                    cy=(y1 + y2) / 2.0,
+                    area_mm2=area,
+                    layer_file=layer_file,
+                    dark=dark,
+                )
+            )
+
+    coord_re = re.compile(
+        r"^(?:G0?[123])?(?:X([+-]?\d+(?:\.\d+)?))?(?:Y([+-]?\d+(?:\.\d+)?))?(?:I[+-]?\d+(?:\.\d+)?)?(?:J[+-]?\d+(?:\.\d+)?)?(?:D0?([123]))?$"
+    )
+
     for raw_stmt in body.replace("\r", "").replace("\n", "").split("*"):
         stmt = raw_stmt.strip()
         if not stmt or stmt.startswith("G04"):
             continue
-        ap_m = re.match(r"^(?:G54)?(D\d{2,})$", stmt)
-        if ap_m and ap_m.group(1) in apertures:
-            cur_ap = apertures[ap_m.group(1)]
+        if stmt == "__POL_CLEAR__":
+            dark = False
+            continue
+        if stmt == "__POL_DARK__":
+            dark = True
+            continue
+        if stmt == "G36":
+            in_region = True
+            region_pts = []
+            continue
+        if stmt == "G37":
+            _flush_loop(region_pts, shapes, "REGION")
+            in_region = False
+            region_pts = []
+            continue
+        if stmt in ("G74", "G75", "G90", "G91", "M02", "M00"):
+            if stmt in ("M02", "M00") and stroke_pts:
+                _flush_loop(stroke_pts, loops, "LOOP")
+                stroke_pts = []
             continue
 
-        coord_m = re.match(r"^(?:X(-?\d+))?(?:Y(-?\d+))?(?:D0([123]))$", stmt)
-        if coord_m:
-            if coord_m.group(1) is not None:
-                cur_x = (int(coord_m.group(1)) / divisor) * unit_scale
-            if coord_m.group(2) is not None:
-                cur_y = (int(coord_m.group(2)) / divisor) * unit_scale
-            op = coord_m.group(3)
-            if op == "3" and cur_ap is not None:
-                flashes.append(
-                    GerberFlash(x_mm=cur_x, y_mm=cur_y, aperture=cur_ap, layer_file=path.name)
-                )
-    return flashes
+        ap_m = re.match(r"^(?:G54)?(D\d{2,})$", stmt)
+        if ap_m:
+            if stroke_pts:
+                _flush_loop(stroke_pts, loops, "LOOP")
+                stroke_pts = []
+            cur_ap = apertures.get(ap_m.group(1))
+            continue
+
+        if stmt in ("G01", "G02", "G03", "G1", "G2", "G3"):
+            continue
+
+        cm = coord_re.match(stmt)
+        if cm and any(g is not None for g in cm.groups()):
+            if cm.group(1) is not None:
+                cur_x = _scale_gerber_coord(cm.group(1), x_int, x_dec, trailing, unit_scale)
+            if cm.group(2) is not None:
+                cur_y = _scale_gerber_coord(cm.group(2), y_int, y_dec, trailing, unit_scale)
+            if cm.group(3) is not None:
+                cur_op = cm.group(3).zfill(2)
+
+            if in_region:
+                if cur_op == "02":
+                    if len(region_pts) >= 3:
+                        _flush_loop(region_pts, shapes, "REGION")
+                    region_pts = [(cur_x, cur_y)]
+                elif cur_op == "01":
+                    region_pts.append((cur_x, cur_y))
+            else:
+                if cur_op == "03" and cur_ap is not None:
+                    hw = cur_ap.w_mm / 2.0
+                    hh = cur_ap.h_mm / 2.0
+                    shapes.append(
+                        GerberShape(
+                            kind="FLASH_C" if cur_ap.shape == "C" else "FLASH_R",
+                            x1=cur_x - hw,
+                            y1=cur_y - hh,
+                            x2=cur_x + hw,
+                            y2=cur_y + hh,
+                            cx=cur_x,
+                            cy=cur_y,
+                            area_mm2=cur_ap.area_mm2,
+                            layer_file=layer_file,
+                            dark=dark,
+                        )
+                    )
+                elif cur_op == "02":
+                    if len(stroke_pts) >= 3:
+                        _flush_loop(stroke_pts, loops, "LOOP")
+                    stroke_pts = [(cur_x, cur_y)]
+                elif cur_op == "01":
+                    if not stroke_pts:
+                        stroke_pts = [(cur_x, cur_y)]
+                    else:
+                        stroke_pts.append((cur_x, cur_y))
+                    if cur_ap is not None and dark:
+                        r = max(cur_ap.w_mm, cur_ap.h_mm) / 2.0
+                        shapes.append(
+                            GerberShape(
+                                kind="FLASH_C",
+                                x1=cur_x - r,
+                                y1=cur_y - r,
+                                x2=cur_x + r,
+                                y2=cur_y + r,
+                                cx=cur_x,
+                                cy=cur_y,
+                                area_mm2=cur_ap.area_mm2,
+                                layer_file=layer_file,
+                                dark=True,
+                            )
+                        )
+
+    if stroke_pts:
+        _flush_loop(stroke_pts, loops, "LOOP")
+    return [s for s in shapes if s.dark], loops
 
 
-def parse_excellon_drills(path: Path) -> list[DrillHit]:
-    """Minimal pure-Python Excellon drill parser supporting METRIC/INCH and tool hits."""
-    text = path.read_text(encoding="utf-8", errors="replace")
-    plated = "NPTH" not in path.name.upper()
+def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
+    """Parse Excellon drill stream supporting METRIC/INCH, LZ/TZ, FILE_FORMAT, modal X/Y & G85 slots."""
+    name_u = filename.upper()
+    if "NPTH" in name_u or ";TYPE=NON_PLATED" in text.upper():
+        role = "NPTH"
+    elif "VIA" in name_u:
+        role = "VIA"
+    else:
+        role = "PTH"
+
     unit_scale = 1.0
+    int_digits, dec_digits = 3, 3
+    trailing_zeros = False
     tools: dict[str, float] = {}
     hits: list[DrillHit] = []
     cur_tool: str | None = None
+    cur_x = 0.0
+    cur_y = 0.0
+
+    def _parse_coord(raw: str) -> float:
+        s = raw.strip()
+        sign = -1.0 if s.startswith("-") else 1.0
+        if s.startswith(("+", "-")):
+            s = s[1:]
+        if "." in s:
+            return sign * float(s) * unit_scale
+        if trailing_zeros:
+            s = s.ljust(int_digits + dec_digits, "0")
+        return sign * (int(s) / float(10**dec_digits)) * unit_scale
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith(";"):
+        if not line:
             continue
-        if line.startswith("INCH"):
-            unit_scale = 25.4
+        if line.startswith(";"):
+            ff = re.search(r"FILE_FORMAT\s*=\s*(\d+)\s*:\s*(\d+)", line, re.IGNORECASE)
+            if ff:
+                int_digits, dec_digits = int(ff.group(1)), int(ff.group(2))
             continue
-        if line.startswith("METRIC"):
-            unit_scale = 1.0
+
+        u_m = re.match(r"^(METRIC|INCH)(?:,(LZ|TZ))?(?:,(0+)\.(0+))?", line, re.IGNORECASE)
+        if u_m:
+            unit_scale = 25.4 if u_m.group(1).upper() == "INCH" else 1.0
+            if not u_m.group(3):
+                int_digits, dec_digits = (2, 4) if unit_scale == 25.4 else (3, 3)
+            else:
+                int_digits, dec_digits = len(u_m.group(3)), len(u_m.group(4))
+            if u_m.group(2):
+                # In Excellon, TZ means trailing zeros KEPT (leading omitted), LZ means leading KEPT (trailing omitted) in some dialects,
+                # whereas EasyEDA Pro writes explicit decimal points on coordinates; handle explicit `0000.00000` cleanly.
+                trailing_zeros = False
             continue
+
         tdef = re.match(r"^(T\d+)C([0-9.]+)", line)
         if tdef:
             tools[tdef.group(1)] = float(tdef.group(2)) * unit_scale
@@ -153,19 +386,43 @@ def parse_excellon_drills(path: Path) -> list[DrillHit]:
         if tsel and tsel.group(1) in tools:
             cur_tool = tsel.group(1)
             continue
-        xy = re.match(r"^X(-?[0-9.]+)Y(-?[0-9.]+)", line)
-        if xy and cur_tool is not None:
-            raw_x, raw_y = xy.group(1), xy.group(2)
-            # Support both decimal coordinates and 3.3 / 4.4 integer coordinates
-            x_val = float(raw_x) if "." in raw_x else float(raw_x) / 1000.0
-            y_val = float(raw_y) if "." in raw_y else float(raw_y) / 1000.0
+
+        # G85 slot: X1Y1G85X2Y2
+        slot_m = re.match(
+            r"^X([+-]?[0-9.]+)Y([+-]?[0-9.]+)G85X([+-]?[0-9.]+)Y([+-]?[0-9.]+)$",
+            line,
+            re.IGNORECASE,
+        )
+        if slot_m and cur_tool is not None:
+            x1, y1 = _parse_coord(slot_m.group(1)), _parse_coord(slot_m.group(2))
+            x2, y2 = _parse_coord(slot_m.group(3)), _parse_coord(slot_m.group(4))
+            cur_x, cur_y = x2, y2
             hits.append(
                 DrillHit(
-                    x_mm=x_val * unit_scale,
-                    y_mm=y_val * unit_scale,
+                    x_mm=x1,
+                    y_mm=y1,
+                    x2_mm=x2,
+                    y2_mm=y2,
                     diameter_mm=tools[cur_tool],
-                    plated=plated,
-                    source_file=path.name,
+                    role=role,
+                    source_file=filename,
+                )
+            )
+            continue
+
+        xy = re.match(r"^(?:X([+-]?[0-9.]+))?(?:Y([+-]?[0-9.]+))?$", line)
+        if xy and (xy.group(1) is not None or xy.group(2) is not None) and cur_tool is not None:
+            if xy.group(1) is not None:
+                cur_x = _parse_coord(xy.group(1))
+            if xy.group(2) is not None:
+                cur_y = _parse_coord(xy.group(2))
+            hits.append(
+                DrillHit(
+                    x_mm=cur_x,
+                    y_mm=cur_y,
+                    diameter_mm=tools[cur_tool],
+                    role=role,
+                    source_file=filename,
                 )
             )
     return hits
@@ -180,21 +437,8 @@ def _is_paste_disabled(expansion_mil: Any) -> bool:
         return False
 
 
-def _pad_dimensions_mm(pad_payload: dict[str, Any]) -> tuple[float, float, str]:
-    default_pad = pad_payload.get("defaultPad")
-    if isinstance(default_pad, dict):
-        ptype = str(default_pad.get("padType") or "").upper()
-        w = float(default_pad.get("width") or default_pad.get("diameter") or 0.0) * MIL_TO_MM
-        h = float(default_pad.get("height") or default_pad.get("diameter") or w / MIL_TO_MM) * MIL_TO_MM
-        return w, h, ptype
-    w = float(pad_payload.get("width") or 0.0) * MIL_TO_MM
-    h = float(pad_payload.get("height") or 0.0) * MIL_TO_MM
-    return w, h, str(pad_payload.get("padType") or "").upper()
-
-
-def _audit_pcb_document(
-    doc: WalDocument,
-    comp_by_designator: dict[str, ComponentMeta],
+def _audit_pcb_snapshot(
+    snapshot: ProjectSnapshot,
 ) -> tuple[list[Finding], list[Finding], dict[str, int]]:
     findings: list[Finding] = []
     observations: list[Finding] = []
@@ -207,16 +451,18 @@ def _audit_pcb_document(
         "stackup_asymmetry_violations": 0,
     }
 
-    # 1. PAD checks: CAM-07 zombie padType="NONE", CAM-02 THT/pogo/DNP paste, CAM-03 EP/HotRod
-    for rec in doc.by_type("PAD"):
-        p = rec.payload
-        w_mm, h_mm, ptype = _pad_dimensions_mm(p)
-        des = str(p.get("designator") or p.get("parentDesignator") or "").strip()
-        net = str(p.get("netName") or "").strip() or None
-        comp = comp_by_designator.get(des)
+    comp_by_des = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
 
-        # CAM-07: Zero-size padType="NONE" zombie mounting pad
-        if ptype == "NONE" and (w_mm <= 0.001 and h_mm <= 0.001):
+    # 1. Audit instantiated + free pads across the board
+    reported_dnp_fill_des: set[str] = set()
+    for pad in snapshot.placed_pads:
+        p = pad.raw_payload
+        des = pad.designator
+        net = pad.net_name or None
+        comp = comp_by_des.get(des)
+
+        # CAM-07: Free zero-dimension padType="NONE" zombie pad
+        if pad.pad_type == "NONE" and pad.width_mm <= 0.001 and pad.height_mm <= 0.001:
             counts["zombie_pads"] += 1
             findings.append(
                 Finding(
@@ -224,42 +470,53 @@ def _audit_pcb_document(
                     severity="P0",
                     category="zombie_pad",
                     message=(
-                        f"Zero-dimension zombie pad ({rec.record_id}) with padType='NONE' "
-                        f"at ({p.get('centerX')}, {p.get('centerY')}) mil."
+                        f"Zero-dimension zombie pad ({pad.record_id}) with padType='NONE' "
+                        f"at ({pad.world_x_mil:.1f}, {pad.world_y_mil:.1f}) mil."
                     ),
-                    location=doc.source_file,
+                    location=pad.source_file,
                     designator=des or None,
                     net=net,
-                    evidence={"record_id": rec.record_id, "padType": ptype},
+                    evidence={"record_id": pad.record_id, "padType": pad.pad_type},
                     autofix_supported=True,
                 )
             )
             continue
 
-        # CAM-02: THT / Pogo pin / DNP pad with active solder paste
-        layer_id = p.get("layerId")
-        has_hole = pad_has_real_hole(p)
-        is_tht_or_pogo = (
-            layer_id == 12
-            or has_hole
-            or des.upper().startswith(("PG", "JX"))
-            or (comp is not None and comp.mount_type in {"THT", "DNP"})
-            or bool(p.get("isPogo") or p.get("isDnp"))
+        is_dnp_comp = (comp is not None and (not comp.add_into_bom or comp.mount_type == "DNP")) or bool(
+            p.get("isDnp")
         )
-        if is_tht_or_pogo:
-            top_exp = p.get("topPasteExpansion", p.get("pasteMaskExpansion"))
-            bot_exp = p.get("bottomPasteExpansion")
-            paste_open = False
-            if p.get("pasteMaskEnabled") is True:
-                paste_open = True
-            elif top_exp is not None and not _is_paste_disabled(top_exp):
-                paste_open = True
-            elif bot_exp is not None and not _is_paste_disabled(bot_exp):
-                paste_open = True
-            elif layer_id == 1 and (comp is not None and comp.mount_type in {"THT", "DNP"}):
-                if not _is_paste_disabled(top_exp):
-                    paste_open = True
+        is_tht_comp = (comp is not None and comp.mount_type == "THT") or pad.has_real_hole or bool(
+            p.get("isPogo")
+        )
 
+        # CAM-02A: DNP/THT component whose embedded footprint contains hardcoded layerId=7/8 paste FILLs
+        if (is_dnp_comp or is_tht_comp) and pad.footprint_paste_fill_count > 0 and des not in reported_dnp_fill_des:
+            reported_dnp_fill_des.add(des)
+            counts["paste_violations"] += 1
+            findings.append(
+                Finding(
+                    rule_id="CAM-02",
+                    severity="P0",
+                    category="paste_fill_leak",
+                    message=(
+                        f"THT/DNP component {des} ({pad.footprint_title}) has "
+                        f"{pad.footprint_paste_fill_count} hardcoded layerId=7/8 paste FILL polygon(s) in footprint."
+                    ),
+                    location=pad.source_file,
+                    designator=des or None,
+                    net=net,
+                    evidence={
+                        "footprint_uuid": pad.footprint_uuid,
+                        "footprint_paste_fill_count": pad.footprint_paste_fill_count,
+                    },
+                    autofix_supported=True,
+                )
+            )
+
+        # CAM-02B: SMD-layer pad (layerId in 1, 2) belonging to a THT/pogo/DNP component without -3937.008 closure
+        if pad.layer_id in (1, 2) and (is_dnp_comp or is_tht_comp):
+            exp = pad.top_paste_expansion if pad.layer_id == 1 else pad.bottom_paste_expansion
+            paste_open = (p.get("pasteMaskEnabled") is True) or (not _is_paste_disabled(exp))
             if paste_open:
                 counts["paste_violations"] += 1
                 findings.append(
@@ -268,104 +525,123 @@ def _audit_pcb_document(
                         severity="P0",
                         category="paste_aperture",
                         message=(
-                            f"THT/Pogo/DNP pad {des or rec.record_id} (pad #{p.get('num', '?')}) "
+                            f"THT/Pogo/DNP SMD-layer pad {des or pad.record_id} (pad #{pad.pad_num or '?'}) "
                             "has solder paste open instead of -3937.008 mil closure sentinel."
                         ),
-                        location=doc.source_file,
+                        location=pad.source_file,
                         designator=des or None,
                         net=net,
                         evidence={
-                            "record_id": rec.record_id,
-                            "topPasteExpansion": top_exp,
-                            "bottomPasteExpansion": bot_exp,
+                            "record_id": pad.record_id,
+                            "footprint_uuid": pad.footprint_uuid,
+                            "topPasteExpansion": pad.top_paste_expansion,
+                            "bottomPasteExpansion": pad.bottom_paste_expansion,
                         },
                         autofix_supported=True,
                     )
                 )
 
-        # CAM-03: Large EP (>=2.0 mm²) or HotRod slender power bar unsegmented paste
-        if layer_id in (1, 2) and w_mm > 0 and h_mm > 0 and not is_tht_or_pogo:
-            area = w_mm * h_mm
-            long_side = max(w_mm, h_mm)
-            short_side = min(w_mm, h_mm)
+        # CAM-03: Large EP (>=2.0 mm²) or HotRod slender power bar on U* / Q*
+        if (
+            pad.layer_id in (1, 2)
+            and not is_dnp_comp
+            and not is_tht_comp
+            and pad.width_mm > 0
+            and pad.height_mm > 0
+            and des.upper().startswith(("U", "IC", "Q"))
+        ):
+            area = pad.width_mm * pad.height_mm
+            long_side = max(pad.width_mm, pad.height_mm)
+            short_side = min(pad.width_mm, pad.height_mm)
             aspect = long_side / short_side if short_side > 0 else 0.0
-            paste_ratio = float(p.get("pasteCoverageRatio", 1.0))
-            segmented = bool(p.get("pasteSegmented", False))
+            exp = pad.top_paste_expansion if pad.layer_id == 1 else pad.bottom_paste_expansion
 
-            is_large_ep = area >= 2.0 and des.upper().startswith("U") and paste_ratio > 0.80 and not segmented
+            # Authentic EasyEDA Pro segmentation: pad paste closed (-3937.008) + >=2 custom layerId=7/8 FILL windows
+            segmented_by_fills = _is_paste_disabled(exp) and pad.footprint_paste_fill_count >= 2
+            segmented_flag = bool(p.get("pasteSegmented", False)) or segmented_by_fills
+            paste_ratio = 0.0 if (_is_paste_disabled(exp) and pad.footprint_paste_fill_count == 0) else float(
+                p.get("pasteCoverageRatio", 1.0)
+            )
+
+            is_large_ep = area >= 2.0 and not segmented_flag and paste_ratio > 0.80
             is_hotrod_bar = (
                 des.upper().startswith("U")
                 and long_side >= 2.5
                 and 0.15 <= short_side <= 0.65
                 and aspect >= 5.5
+                and not segmented_flag
                 and paste_ratio > 0.90
-                and not segmented
             )
             if is_large_ep or is_hotrod_bar:
                 counts["ep_hotrod_violations"] += 1
-                kind = "HotRod slender power bar" if is_hotrod_bar else "Large IC thermal EP"
+                kind = "HotRod slender power bar" if is_hotrod_bar else "Large thermal EP"
                 findings.append(
                     Finding(
                         rule_id="CAM-03",
                         severity="P0",
                         category="paste_segmentation",
                         message=(
-                            f"{kind} on {des or rec.record_id} ({w_mm:.2f}x{h_mm:.2f} mm, "
-                            f"area={area:.2f} mm², ratio={paste_ratio:.0%}) is not segmented."
+                            f"{kind} on {des}.{pad.pad_num} ({pad.width_mm:.2f}x{pad.height_mm:.2f} mm, "
+                            f"area={area:.2f} mm²) lacks segmented layerId=7/8 paste windows."
                         ),
-                        location=doc.source_file,
+                        location=pad.source_file,
                         designator=des or None,
                         net=net,
                         evidence={
-                            "record_id": rec.record_id,
-                            "w_mm": round(w_mm, 3),
-                            "h_mm": round(h_mm, 3),
+                            "record_id": pad.record_id,
+                            "w_mm": round(pad.width_mm, 3),
+                            "h_mm": round(pad.height_mm, 3),
                             "area_mm2": round(area, 3),
-                            "aspect": round(aspect, 2),
-                            "paste_ratio": paste_ratio,
                         },
                     )
                 )
 
-    # 2. CAM-04: 4.1.140 power copper pour trackConnectMode / singleLayerPadModel / duplicate priority
-    pours = doc.by_type("POUR") + doc.by_type("COPPER_AREA")
-    seen_priorities: dict[tuple[Any, Any], str] = {}
-    for rec in pours:
-        p = rec.payload
-        net = str(p.get("netName") or p.get("net") or "").strip()
-        is_power = any(tok in net.upper() for tok in POWER_NET_HINTS)
-        track_mode = p.get("trackConnectMode")
-        pad_mode = p.get("singleLayerPadModel")
-        priority = p.get("priority", p.get("pourPriority"))
-        layer_id = p.get("layerId")
+    # 2. Per-PCB document checks: RULE copperRegion, POUR.order, L4 mirror, LAYER_PHYS symmetry
+    for doc in snapshot.pcb_documents():
+        # 2a. CAM-04: 4.1.140 RULE["RULE","COPPER","copperRegion"] track NON_CONNECT moat check
+        for rule_rec in doc.by_type("RULE"):
+            if "copperRegion" not in rule_rec.record_id:
+                continue
+            rctx = (rule_rec.payload.get("ruleContext") or {})
+            track_cfg = rctx.get("track") or {}
+            if track_cfg.get("isOpen", True):
+                for entry in track_cfg.get("content") or []:
+                    if isinstance(entry, dict) and str(entry.get("connType", "")).upper() == "NON_CONNECT":
+                        counts["pour_connect_violations"] += 1
+                        findings.append(
+                            Finding(
+                                rule_id="CAM-04",
+                                severity="P0",
+                                category="copper_pour_rule",
+                                message=(
+                                    f"RULE copperRegion on layer {entry.get('layerId')} sets track connType='NON_CONNECT' "
+                                    "(4.1.140 inverted enum trap: cuts 0.20 mm moats around same-net power traces/pads)."
+                                ),
+                                location=doc.source_file,
+                                evidence={"record_id": rule_rec.record_id, "entry": entry},
+                                autofix_supported=True,
+                            )
+                        )
 
-        if is_power and (
-            (track_mode is not None and int(track_mode) != 0)
-            or (pad_mode is not None and int(pad_mode) != 1)
-        ):
-            counts["pour_connect_violations"] += 1
-            findings.append(
-                Finding(
-                    rule_id="CAM-04",
-                    severity="P0",
-                    category="copper_pour",
-                    message=(
-                        f"Power pour '{net}' ({rec.record_id}) has trackConnectMode={track_mode}, "
-                        f"singleLayerPadModel={pad_mode} (expected 0 / 1 for DIRECT 4.1.140 fusion)."
-                    ),
-                    location=doc.source_file,
-                    net=net or None,
-                    evidence={
-                        "record_id": rec.record_id,
-                        "trackConnectMode": track_mode,
-                        "singleLayerPadModel": pad_mode,
-                    },
-                    autofix_supported=True,
-                )
-            )
-        if priority is not None:
-            pkey = (layer_id, priority)
-            if pkey in seen_priorities:
+        # 2b. CAM-04: POUR order/priority uniqueness & local-power-vs-GND order inversion
+        pours = doc.by_type("POUR") + doc.by_type("COPPER_AREA")
+        seen_orders: dict[tuple[Any, int], str] = {}
+        pours_by_layer: dict[Any, list[tuple[int, str, str, str]]] = defaultdict(list)
+
+        for rec in pours:
+            p = rec.payload
+            net = str(p.get("netName") or p.get("net") or "").strip()
+            name = str(p.get("name") or rec.record_id)
+            layer_id = p.get("layerId")
+            is_power = any(tok in net.upper() or tok in name.upper() for tok in POWER_NET_HINTS)
+
+            # Legacy explicit fields check (backward compatible with synthetic fixtures)
+            track_mode = p.get("trackConnectMode")
+            pad_mode = p.get("singleLayerPadModel")
+            if is_power and (
+                (track_mode is not None and int(track_mode) != 0)
+                or (pad_mode is not None and int(pad_mode) != 1)
+            ):
                 counts["pour_connect_violations"] += 1
                 findings.append(
                     Finding(
@@ -373,162 +649,396 @@ def _audit_pcb_document(
                         severity="P0",
                         category="copper_pour",
                         message=(
-                            f"Duplicate copper pour priority {priority} on layer {layer_id} "
-                            f"between {seen_priorities[pkey]} and {rec.record_id}."
+                            f"Power pour '{name}' ({net}) has trackConnectMode={track_mode}, "
+                            f"singleLayerPadModel={pad_mode} (expected 0 / 1)."
                         ),
                         location=doc.source_file,
                         net=net or None,
-                        evidence={
-                            "record_id": rec.record_id,
-                            "other_record_id": seen_priorities[pkey],
-                            "priority": priority,
-                        },
+                        evidence={"record_id": rec.record_id},
                         autofix_supported=True,
                     )
                 )
-            else:
-                seen_priorities[pkey] = rec.record_id
 
-    # 3. CAM-06: Bottom silkscreen (layerId == 4) mirror == True double-mirror bug
-    for rec in doc.by_type("TEXT") + doc.by_type("STRING"):
-        p = rec.payload
-        if p.get("layerId") == 4 and (p.get("mirror") is True or p.get("isMirror") is True):
-            counts["bottom_silk_mirror_violations"] += 1
-            findings.append(
-                Finding(
-                    rule_id="CAM-06",
-                    severity="P0",
-                    category="silkscreen",
-                    message=(
-                        f"Bottom silkscreen text '{p.get('text', '')}' ({rec.record_id}) has "
-                        "mirror=true (causes double-mirror inverted Gerber text in EasyEDA Pro)."
-                    ),
-                    location=doc.source_file,
-                    evidence={"record_id": rec.record_id, "text": p.get("text")},
-                    autofix_supported=True,
-                )
-            )
+            raw_ord = p.get("order", p.get("priority", p.get("pourPriority")))
+            if isinstance(raw_ord, (int, float)):
+                ord_int = int(raw_ord)
+                pours_by_layer[layer_id].append((ord_int, net, name, rec.record_id))
+                okey = (layer_id, ord_int)
+                if okey in seen_orders:
+                    counts["pour_connect_violations"] += 1
+                    findings.append(
+                        Finding(
+                            rule_id="CAM-04",
+                            severity="P0",
+                            category="copper_pour_order",
+                            message=(
+                                f"Duplicate copper pour order/priority {ord_int} on layer {layer_id} "
+                                f"between '{seen_orders[okey]}' and '{name}'."
+                            ),
+                            location=doc.source_file,
+                            net=net or None,
+                            evidence={"record_id": rec.record_id, "order": ord_int},
+                            autofix_supported=True,
+                        )
+                    )
+                else:
+                    seen_orders[okey] = name
 
-    # 4. CAM-08: Physical stackup LAYER_PHYS symmetry check (structural layers with thickness > 0)
-    phys_recs = sorted(
-        (
-            r
-            for r in doc.by_type("LAYER_PHYS")
-            if float(r.payload.get("thickness") or 0.0) > 0.0
-            and str(r.record_id) not in ('["LAYER_PHYS",5]', '["LAYER_PHYS",6]')
-        ),
-        key=lambda r: float(r.payload.get("zIndex", 0)),
-    )
-    if len(phys_recs) >= 3:
-        thicknesses = [float(r.payload.get("thickness", 0.0)) for r in phys_recs]
-        n = len(thicknesses)
-        for i in range(n // 2):
-            t_top = thicknesses[i]
-            t_bot = thicknesses[n - 1 - i]
-            if abs(t_top - t_bot) > 0.05:  # > 0.05 mil tolerance
-                counts["stackup_asymmetry_violations"] += 1
+        for layer_id, plist in pours_by_layer.items():
+            gnd_orders = [o for o, net, _, _ in plist if net.upper() == "GND"]
+            if not gnd_orders:
+                continue
+            max_gnd_order = max(gnd_orders)
+            for o, net, name, rid in plist:
+                if net.upper() != "GND" and o > max_gnd_order:
+                    counts["pour_connect_violations"] += 1
+                    findings.append(
+                        Finding(
+                            rule_id="CAM-04",
+                            severity="P0",
+                            category="copper_pour_order",
+                            message=(
+                                f"Local pour '{name}' (net='{net}', order={o}) on layer {layer_id} has higher "
+                                f"order than board GND flood pour (max_gnd_order={max_gnd_order}) — GND will swallow it."
+                            ),
+                            location=doc.source_file,
+                            net=net or None,
+                            evidence={"record_id": rid, "order": o, "max_gnd_order": max_gnd_order},
+                            autofix_supported=True,
+                        )
+                    )
+
+        # 2c. CAM-06: Bottom silkscreen (layerId == 4) STRING + visible ATTR mirror == True
+        for rec in doc.by_type("STRING") + doc.by_type("TEXT"):
+            p = rec.payload
+            if p.get("layerId") == 4 and (p.get("mirror") is True or p.get("isMirror") is True):
+                counts["bottom_silk_mirror_violations"] += 1
                 findings.append(
                     Finding(
-                        rule_id="CAM-08",
+                        rule_id="CAM-06",
                         severity="P0",
-                        category="stackup",
+                        category="silkscreen",
                         message=(
-                            f"Asymmetric LAYER_PHYS stackup pair [{i}] ({t_top:.3f} mil) vs "
-                            f"[{n - 1 - i}] ({t_bot:.3f} mil) — risks reflow board warpage."
+                            f"Bottom silkscreen text '{p.get('text', '')}' ({rec.record_id}) has "
+                            "mirror=true (causes double-mirror inverted Gerber text in EasyEDA Pro)."
                         ),
                         location=doc.source_file,
-                        evidence={
-                            "top_index": i,
-                            "bottom_index": n - 1 - i,
-                            "top_mil": t_top,
-                            "bottom_mil": t_bot,
-                        },
+                        evidence={"record_id": rec.record_id, "text": p.get("text")},
+                        autofix_supported=True,
                     )
                 )
+        for rec in doc.by_type("ATTR"):
+            p = rec.payload
+            if (
+                p.get("layerId") == 4
+                and bool(p.get("valueVisible"))
+                and (p.get("mirror") is True or p.get("isMirror") is True)
+            ):
+                counts["bottom_silk_mirror_violations"] += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-06",
+                        severity="P0",
+                        category="silkscreen",
+                        message=(
+                            f"Bottom silkscreen visible ATTR '{p.get('value', '')}' ({rec.record_id}) has "
+                            "mirror=true (causes double-mirror inverted RefDes/value text)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"record_id": rec.record_id, "value": p.get("value")},
+                        autofix_supported=True,
+                    )
+                )
+
+        # 2d. CAM-08: Structural LAYER_PHYS stackup symmetry
+        phys_recs = sorted(
+            (
+                r
+                for r in doc.by_type("LAYER_PHYS")
+                if float(r.payload.get("thickness") or 0.0) > 0.0
+                and str(r.record_id) not in ('["LAYER_PHYS",5]', '["LAYER_PHYS",6]')
+            ),
+            key=lambda r: float(r.payload.get("zIndex", 0)),
+        )
+        if len(phys_recs) >= 3:
+            thicknesses = [float(r.payload.get("thickness", 0.0)) for r in phys_recs]
+            n = len(thicknesses)
+            for i in range(n // 2):
+                t_top = thicknesses[i]
+                t_bot = thicknesses[n - 1 - i]
+                if abs(t_top - t_bot) > 0.05:
+                    counts["stackup_asymmetry_violations"] += 1
+                    findings.append(
+                        Finding(
+                            rule_id="CAM-08",
+                            severity="P0",
+                            category="stackup",
+                            message=(
+                                f"Asymmetric structural LAYER_PHYS pair [{i}] ({t_top:.3f} mil) vs "
+                                f"[{n - 1 - i}] ({t_bot:.3f} mil) — risks reflow board warpage."
+                            ),
+                            location=doc.source_file,
+                            evidence={"top_mil": t_top, "bottom_mil": t_bot},
+                        )
+                    )
 
     return findings, observations, counts
 
 
-def _audit_gerber_directory(gerber_dir: Path) -> tuple[list[Finding], dict[str, Any]]:
-    """Run geometric CAM checks directly on RS-274X Gerber + Excellon drill files."""
+def _iter_gerber_streams(gerber_source: Path) -> list[tuple[str, str]]:
+    """Read Gerber/Excellon/JSON files from either a directory or a `.zip` bundle."""
+    entries: list[tuple[str, str]] = []
+    if gerber_source.is_file() and zipfile.is_zipfile(gerber_source):
+        with zipfile.ZipFile(gerber_source, "r") as zf:
+            for name in sorted(zf.namelist()):
+                if not name.endswith("/"):
+                    entries.append((Path(name).name, zf.read(name).decode("utf-8", errors="replace")))
+    elif gerber_source.is_dir():
+        for f in sorted(gerber_source.rglob("*")):
+            if f.is_file():
+                entries.append((f.name, f.read_text(encoding="utf-8", errors="replace")))
+    return entries
+
+
+def _audit_gerber_source(
+    gerber_source: Path,
+    snapshot: ProjectSnapshot | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
+    """Run geometric CAM checks across RS-274X Gerber + Excellon drill streams."""
     findings: list[Finding] = []
-    paste_flashes: list[GerberFlash] = []
-    mask_flashes: list[GerberFlash] = []
+    top_paste: list[GerberShape] = []
+    bot_paste: list[GerberShape] = []
+    top_mask: list[GerberShape] = []
+    bot_mask: list[GerberShape] = []
+    copper_shapes: list[GerberShape] = []
+    gko_loops: list[GerberShape] = []
     drills: list[DrillHit] = []
+    flying_probe_comps: int | None = None
 
-    for f in sorted(gerber_dir.rglob("*")):
-        if not f.is_file():
-            continue
-        ext = f.suffix.upper()
-        name_u = f.name.upper()
-        if ext in {".GTP", ".GBP"} or "PASTE" in name_u:
-            paste_flashes.extend(parse_gerber_flashes(f))
-        elif ext in {".GTS", ".GBS"} or "SOLDERMASK" in name_u:
-            mask_flashes.extend(parse_gerber_flashes(f))
-        elif ext in {".DRL", ".TXT", ".XLN"} and ("DRILL" in name_u or ext == ".DRL"):
-            drills.extend(parse_excellon_drills(f))
+    for fname, content in _iter_gerber_streams(gerber_source):
+        ext = Path(fname).suffix.upper()
+        name_u = fname.upper()
+        if ext == ".GTP" or "TOPPASTE" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            top_paste.extend(sh)
+        elif ext == ".GBP" or "BOTTOMPASTE" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            bot_paste.extend(sh)
+        elif ext == ".GTS" or "TOPSOLDERMASK" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            top_mask.extend(sh)
+        elif ext == ".GBS" or "BOTTOMSOLDERMASK" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            bot_mask.extend(sh)
+        elif ext == ".GKO" or "BOARDOUTLINE" in name_u:
+            _, lp = parse_gerber_shapes(content, fname)
+            gko_loops.extend(lp)
+        elif ext in {".GTL", ".GBL", ".G1", ".G2", ".G3", ".G4"} or re.fullmatch(r"\.G\d+", ext):
+            sh, _ = parse_gerber_shapes(content, fname)
+            copper_shapes.extend(sh)
+        elif ext in {".DRL", ".XLN"} or ("DRILL" in name_u and ext == ".TXT"):
+            drills.extend(parse_excellon_drills_text(content, fname))
+        elif name_u == "FLYINGPROBETESTING.JSON":
+            try:
+                fp_json = json.loads(content)
+                if isinstance(fp_json, dict) and isinstance(fp_json.get("components"), dict):
+                    flying_probe_comps = len(fp_json["components"])
+            except Exception:  # noqa: BLE001
+                pass
 
-    # CAM-02 (Gerber): Paste aperture directly overlapping a through-hole drill (>0.55 mm)
+    via_coords = {(round(d.x_mm, 2), round(d.y_mm, 2)) for d in drills if d.role == "VIA"}
+    via_hits = [
+        d for d in drills if d.role == "VIA" or (not via_coords and d.role == "PTH" and d.diameter_mm <= 0.45)
+    ]
+    tht_hits = [
+        d
+        for d in drills
+        if d.role == "PTH"
+        and (
+            (bool(via_coords) and (round(d.x_mm, 2), round(d.y_mm, 2)) not in via_coords)
+            or (not via_coords and d.diameter_mm > 0.45)
+        )
+    ]
+    npth_hits = [d for d in drills if d.role == "NPTH"]
+
+    all_paste = top_paste + bot_paste
+    all_mask = top_mask + bot_mask
+
+    # 1. CAM-02 (Drill): THT drill overlapping paste
     tht_paste_hits = 0
+    for hit in tht_hits:
+        for pf in all_paste:
+            if pf.contains_point(hit.x_mm, hit.y_mm, margin_mm=0.04):
+                tht_paste_hits += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-02",
+                        severity="P0",
+                        category="gerber_paste",
+                        message=(
+                            f"Paste shape ({pf.area_mm2:.3f} mm²) on {pf.layer_file} "
+                            f"overlaps THT drill Ø{hit.diameter_mm:.2f} mm at ({hit.x_mm:.3f}, {hit.y_mm:.3f}) mm."
+                        ),
+                        location=pf.layer_file,
+                        evidence={"x_mm": round(hit.x_mm, 3), "y_mm": round(hit.y_mm, 3), "drill_mm": round(hit.diameter_mm, 3)},
+                        autofix_supported=True,
+                    )
+                )
+                break
+
+    # 2. Bidirectional .GTP/.GBP check against instantiated pads (populated SMD > 0 & DNP/THT == 0)
+    missing_smd_paste_count = 0
+    dnp_paste_leak_count = 0
+    if snapshot is not None and (top_paste or bot_paste):
+        comp_by_des = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
+        for pad in snapshot.placed_pads:
+            if pad.is_free_pad or pad.layer_id not in (1, 2):
+                continue
+            comp = comp_by_des.get(pad.designator)
+            if comp is None:
+                continue
+            layer_paste = top_paste if pad.layer_id == 1 else bot_paste
+            if not layer_paste and pad.layer_id == 2:
+                # Single-sided top-only SMT boards often omit .GBP if 0 bottom SMD parts
+                if comp.add_into_bom and comp.mount_type == "SMD":
+                    pass
+                else:
+                    continue
+
+            cx_mm = pad.world_x_mil * MIL_TO_MM
+            cy_mm = pad.world_y_mil * MIL_TO_MM
+            hw = max(pad.width_mm / 2.0, 0.08)
+            hh = max(pad.height_mm / 2.0, 0.08)
+            hit_paste = any(
+                ps.overlaps_box(cx_mm - hw, cy_mm - hh, cx_mm + hw, cy_mm + hh) for ps in layer_paste
+            )
+
+            is_dnp_or_tht = (not comp.add_into_bom) or (comp.mount_type in {"DNP", "THT"}) or pad.has_real_hole
+            if is_dnp_or_tht and hit_paste:
+                dnp_paste_leak_count += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-02",
+                        severity="P0",
+                        category="gerber_dnp_paste",
+                        message=(
+                            f"Non-SMT/DNP pad {pad.designator}.{pad.pad_num} at ({cx_mm:.2f}, {cy_mm:.2f}) mm "
+                            "has non-zero solder paste in Gerber."
+                        ),
+                        location="Gerber_TopPasteMaskLayer.GTP" if pad.layer_id == 1 else "Gerber_BottomPasteMaskLayer.GBP",
+                        designator=pad.designator,
+                        autofix_supported=True,
+                    )
+                )
+            elif (
+                not is_dnp_or_tht
+                and comp.add_into_pcb
+                and comp.mount_type == "SMD"
+                and (pad.width_mm * pad.height_mm >= 0.04)
+                and not hit_paste
+            ):
+                missing_smd_paste_count += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-02-MISSING-PASTE",
+                        severity="P0",
+                        category="gerber_missing_paste",
+                        message=(
+                            f"Populated SMD pad {pad.designator}.{pad.pad_num} ({comp.footprint}) at "
+                            f"({cx_mm:.2f}, {cy_mm:.2f}) mm has 0.000 mm² solder paste in Gerber!"
+                        ),
+                        location="Gerber_TopPasteMaskLayer.GTP" if pad.layer_id == 1 else "Gerber_BottomPasteMaskLayer.GBP",
+                        designator=pad.designator,
+                    )
+                )
+
+    # 3. CAM-05: Untented/non-plugged via drill falling inside solder mask opening
     via_mask_hits = 0
-    for hit in drills:
-        if hit.diameter_mm >= 0.55:
-            # THT / pogo / mounting hole should not have paste flashed over it
-            for pf in paste_flashes:
-                if pf.contains_point(hit.x_mm, hit.y_mm, radius_mm=0.05):
-                    tht_paste_hits += 1
+    for hit in via_hits:
+        for mf in all_mask:
+            if mf.contains_point(hit.x_mm, hit.y_mm, margin_mm=-0.02):
+                via_mask_hits += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-05",
+                        severity="P0",
+                        category="via_in_mask",
+                        message=(
+                            f"Via drill Ø{hit.diameter_mm:.2f} mm at ({hit.x_mm:.3f}, {hit.y_mm:.3f}) mm "
+                            f"falls inside solder mask opening on {mf.layer_file} (solder wicking risk)."
+                        ),
+                        location=mf.layer_file,
+                        evidence={"x_mm": round(hit.x_mm, 3), "y_mm": round(hit.y_mm, 3), "drill_mm": round(hit.diameter_mm, 3)},
+                    )
+                )
+                break
+
+    # 4. CAM-07-NPTH: Mounting NPTH hole (>= 2.0 mm) copper encroachment inside R_hole + 0.22 mm
+    npth_copper_encroachments = 0
+    for hit in npth_hits:
+        if hit.diameter_mm < 2.0:
+            continue
+        keepout_r = (hit.diameter_mm / 2.0) + 0.22
+        for cs in copper_shapes:
+            if cs.contains_point(hit.x_mm, hit.y_mm, margin_mm=keepout_r):
+                # Exclude whole-board plane bounding boxes unless flash/region center is near the hole
+                if cs.kind in ("FLASH_C", "FLASH_R") and math.hypot(cs.cx - hit.x_mm, cs.cy - hit.y_mm) <= (
+                    keepout_r + max(cs.width_mm, cs.height_mm) / 2.0
+                ):
+                    npth_copper_encroachments += 1
                     findings.append(
                         Finding(
-                            rule_id="CAM-02",
+                            rule_id="CAM-07-NPTH",
                             severity="P0",
-                            category="gerber_paste",
+                            category="npth_clearance",
                             message=(
-                                f"Paste aperture ({pf.aperture.area_mm2:.3f} mm²) on {pf.layer_file} "
-                                f"overlaps THT drill Ø{hit.diameter_mm:.2f} mm at ({hit.x_mm:.3f}, {hit.y_mm:.3f}) mm."
+                                f"Copper on {cs.layer_file} encroaches within R+0.22 mm ({keepout_r:.2f} mm) "
+                                f"of NPTH mounting hole Ø{hit.diameter_mm:.2f} mm at ({hit.x_mm:.2f}, {hit.y_mm:.2f}) mm."
                             ),
-                            location=pf.layer_file,
-                            evidence={
-                                "drill_file": hit.source_file,
-                                "x_mm": round(hit.x_mm, 3),
-                                "y_mm": round(hit.y_mm, 3),
-                                "drill_mm": round(hit.diameter_mm, 3),
-                                "paste_area_mm2": round(pf.aperture.area_mm2, 3),
-                            },
-                            autofix_supported=True,
+                            location=cs.layer_file,
+                            evidence={"x_mm": hit.x_mm, "y_mm": hit.y_mm, "hole_mm": hit.diameter_mm},
                         )
                     )
                     break
-        elif hit.plated and hit.diameter_mm <= 0.45:
-            # CAM-05 (Gerber): Small plated via drill falling inside solder mask opening
-            for mf in mask_flashes:
-                if mf.contains_point(hit.x_mm, hit.y_mm, radius_mm=0.02):
-                    via_mask_hits += 1
-                    findings.append(
-                        Finding(
-                            rule_id="CAM-05",
-                            severity="P0",
-                            category="via_in_mask",
-                            message=(
-                                f"Via drill Ø{hit.diameter_mm:.2f} mm at ({hit.x_mm:.3f}, {hit.y_mm:.3f}) mm "
-                                f"falls inside solder mask opening on {mf.layer_file} (solder wicking risk)."
-                            ),
-                            location=mf.layer_file,
-                            evidence={
-                                "drill_file": hit.source_file,
-                                "x_mm": round(hit.x_mm, 3),
-                                "y_mm": round(hit.y_mm, 3),
-                                "drill_mm": round(hit.diameter_mm, 3),
-                            },
-                        )
+
+    # 5. CAM-08-SLOT: Internal .GKO thermal/creepage slots narrower than 1.00 mm
+    narrow_slots = 0
+    if len(gko_loops) >= 2:
+        outer = max(gko_loops, key=lambda s: s.area_mm2)
+        for lp in gko_loops:
+            if lp is outer or lp.area_mm2 >= outer.area_mm2 * 0.8:
+                continue
+            slot_w = min(lp.width_mm, lp.height_mm)
+            slot_l = max(lp.width_mm, lp.height_mm)
+            if slot_l >= 1.5 and 0.10 < slot_w < 0.98:
+                narrow_slots += 1
+                findings.append(
+                    Finding(
+                        rule_id="CAM-08-SLOT",
+                        severity="P0",
+                        category="gko_slot",
+                        message=(
+                            f"Internal .GKO cutout at ({lp.cx:.2f}, {lp.cy:.2f}) mm has width {slot_w:.2f} mm "
+                            "(< 1.00 mm standard JLCPCB router bit minimum)."
+                        ),
+                        location=lp.layer_file,
+                        evidence={"width_mm": round(slot_w, 3), "length_mm": round(slot_l, 3)},
                     )
-                    break
+                )
 
     metrics = {
-        "gerber_paste_flashes": len(paste_flashes),
-        "gerber_mask_flashes": len(mask_flashes),
-        "excellon_drills": len(drills),
+        "gerber_paste_shapes": len(all_paste),
+        "gerber_mask_shapes": len(all_mask),
+        "excellon_via_drills": len(via_hits),
+        "excellon_tht_drills": len(tht_hits),
+        "excellon_npth_drills": len(npth_hits),
         "gerber_tht_paste_hits": tht_paste_hits,
+        "gerber_dnp_paste_leaks": dnp_paste_leak_count,
+        "gerber_missing_smd_paste": missing_smd_paste_count,
         "via_drill_in_solder_mask_count": via_mask_hits,
+        "npth_copper_encroachments": npth_copper_encroachments,
+        "narrow_gko_slots": narrow_slots,
+        "flying_probe_components": flying_probe_comps,
     }
     return findings, metrics
 
@@ -538,28 +1048,23 @@ def run_cam_dfm_gate(
     gerber_dir: str | Path | None = None,
     deviations: list[Deviation] | None = None,
 ) -> GateResult:
-    """Run Gate 4 CAM strict DFM & 4.1.140 engine audit."""
+    """Run Gate 4A CAM strict DFM & 4.1.140 engine audit."""
     findings: list[Finding] = []
     observations: list[Finding] = []
     metrics: dict[str, Any] = {}
 
     if snapshot is not None:
-        comp_map = {
-            c.designator: c for c in snapshot.authoritative_components() if c.designator
-        }
         pcb_docs = snapshot.pcb_documents()
         metrics["pcb_document_count"] = len(pcb_docs)
-        for doc in pcb_docs:
-            f_list, o_list, cnt = _audit_pcb_document(doc, comp_map)
-            findings.extend(f_list)
-            observations.extend(o_list)
-            for k, v in cnt.items():
-                metrics[k] = metrics.get(k, 0) + v
+        f_list, o_list, cnt = _audit_pcb_snapshot(snapshot)
+        findings.extend(f_list)
+        observations.extend(o_list)
+        metrics.update(cnt)
 
     if gerber_dir:
         gpath = Path(gerber_dir).resolve()
-        if gpath.is_dir():
-            g_findings, g_metrics = _audit_gerber_directory(gpath)
+        if gpath.is_dir() or (gpath.is_file() and zipfile.is_zipfile(gpath)):
+            g_findings, g_metrics = _audit_gerber_source(gpath, snapshot=snapshot)
             findings.extend(g_findings)
             metrics.update(g_metrics)
 

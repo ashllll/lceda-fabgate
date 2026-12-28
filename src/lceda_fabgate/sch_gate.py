@@ -1,12 +1,17 @@
-"""Gate 2: Schematic WAL hygiene, unnamed net, BOM split, and geometry collision gate.
+"""Gate 2: Schematic WAL hygiene, unnamed net, BOM split, grid, parity & collision gate.
 
 Checks:
 - `SCH-WAL-01`: Malformed WAL lines in schematic streams.
-- `SCH-NET-01`: Unnamed auto-generated net names matching `$2N*` / `$1N*`.
+- `SCH-NET-01`: Unnamed auto-generated net names matching `$<sheet>N<num>` across
+  both schematic records AND synthesized PCB nets (`snapshot.pcb_nets`).
 - `SCH-LB-11`: Cross-sheet BOM split caused by conflicting `Value` (including hidden
-  `Value`) across active components sharing the same `Supplier Part` / `Manufacturer Part`.
-- `SCH-COL-01`: Bounding-box overlap audit across 7 schematic primitive categories
-  (component body, designator text, net label, title block clearance, etc.).
+  `Value`) across active components sharing the same `Supplier Part` / `Manufacturer Part`
+  (filtering placeholder MPNs like `-`, `N/A`, `TBD`).
+- `SCH-SYNC-01`: Schematic ↔ PCB active component designator synchronization parity
+  (when both SCH and PCB documents are present in the project).
+- `SCH-GRID-01`: 5-unit schematic grid alignment check (`NETOBJECTONGRID` prevention).
+- `SCH-COL-01`: Bounding-box overlap audit across visible `SCH_PAGE` labels/text
+  (respecting `valueVisible`, `rotation`, and ignoring embedded library sub-documents).
 - `SCH-FMT-01`: Optional official `lceda-pro format validate` check when CLI is invoked.
 """
 
@@ -46,7 +51,7 @@ class BBox:
         )
 
 
-def _find_unnamed_nets(doc: WalDocument) -> list[Finding]:
+def _find_unnamed_nets_in_doc(doc: WalDocument) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, str]] = set()
 
@@ -128,8 +133,29 @@ def find_bom_value_splits(components: list[ComponentMeta]) -> list[Finding]:
     return findings
 
 
+def _audit_5unit_grid(doc: WalDocument, comps: list[ComponentMeta]) -> list[Finding]:
+    """Check 5-unit schematic grid alignment on placed components and wire endpoints."""
+    obs: list[Finding] = []
+    for c in comps:
+        if c.source_file != doc.source_file:
+            continue
+        if c.x is not None and c.y is not None:
+            if round(c.x % 5.0, 2) not in (0.0, 5.0) or round(c.y % 5.0, 2) not in (0.0, 5.0):
+                obs.append(
+                    Finding(
+                        rule_id="SCH-GRID-01",
+                        severity="P2",
+                        category="schematic_grid",
+                        message=f"Component {c.designator or c.record_id} at ({c.x}, {c.y}) is off 5-unit schematic grid.",
+                        location=doc.source_file,
+                        designator=c.designator or None,
+                    )
+                )
+    return obs
+
+
 def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
-    """Estimate bounding boxes for schematic TEXT and visible ATTR labels."""
+    """Estimate bounding boxes for visible `SCH_PAGE` TEXT and ATTR labels."""
     boxes: list[BBox] = []
     for rec in doc.records:
         rtype = rec.record_type.upper()
@@ -145,16 +171,18 @@ def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
         x = p.get("x")
         y = p.get("y")
         text = str(p.get("text") or p.get("value") or p.get("net") or "").strip()
-        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not text:
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not text or text.startswith("={"):
             continue
         font_h = float(p.get("fontSize") or p.get("height") or 10.0)
-        width = max(font_h * 0.6 * len(text), font_h)
+        span = max(font_h * 0.55 * len(text), font_h)
+        rot = int(round(float(p.get("rotation") or 0.0))) % 360
+        w, h = (font_h, span) if rot in (90, 270) else (span, font_h)
         boxes.append(
             BBox(
                 x1=float(x),
                 y1=float(y),
-                x2=float(x) + width,
-                y2=float(y) + font_h,
+                x2=float(x) + w,
+                y2=float(y) + h,
                 kind=rtype,
                 label=text,
                 source_file=doc.source_file,
@@ -165,7 +193,7 @@ def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
 
 
 def _audit_collisions(doc: WalDocument) -> list[Finding]:
-    """Detect overlapping text/net-label bounding boxes as heuristic observations."""
+    """Detect overlapping visible schematic text/attribute bounding boxes."""
     boxes = _extract_text_bboxes(doc)
     observations: list[Finding] = []
     for i in range(len(boxes)):
@@ -194,14 +222,17 @@ def _audit_collisions(doc: WalDocument) -> list[Finding]:
 def run_schematic_gate(
     snapshot: ProjectSnapshot,
     format_validate_results: list[dict[str, Any]] | None = None,
+    *,
+    allow_pcb_auto_nets: bool = False,
 ) -> GateResult:
-    """Run Gate 2 schematic hygiene & BOM split checks across all schematic documents."""
+    """Run Gate 2 schematic hygiene, BOM split, 5-unit grid, and SCH↔PCB sync checks."""
     findings: list[Finding] = []
     observations: list[Finding] = []
 
     sch_docs = snapshot.sch_documents()
     unnamed_net_count = 0
     malformed_count = 0
+    seen_auto_nets: set[str] = set()
 
     for doc in sch_docs:
         if doc.malformed_lines:
@@ -216,15 +247,62 @@ def run_schematic_gate(
                     evidence={"lines": doc.malformed_lines[:10]},
                 )
             )
-        net_findings = _find_unnamed_nets(doc)
+        net_findings = _find_unnamed_nets_in_doc(doc)
+        for nf in net_findings:
+            if nf.net:
+                seen_auto_nets.add(nf.net)
         unnamed_net_count += len(net_findings)
         findings.extend(net_findings)
         observations.extend(_audit_collisions(doc))
+        observations.extend(_audit_5unit_grid(doc, snapshot.sch_components))
+
+    # Also check synthesized `$<sheet>N<num>` auto-nets present on the synced PCB!
+    for net in sorted(snapshot.pcb_nets):
+        if AUTO_NET_RE.match(net) and net not in seen_auto_nets:
+            seen_auto_nets.add(net)
+            unnamed_net_count += 1
+            item = Finding(
+                rule_id="SCH-NET-01",
+                severity="P2" if allow_pcb_auto_nets else "P0",
+                category="schematic_net",
+                message=f"Synthesized unnamed auto-net '{net}' present in synced PCB netlist.",
+                location="pcb",
+                net=net,
+            )
+            if allow_pcb_auto_nets:
+                observations.append(item)
+            else:
+                findings.append(item)
+
+    # SCH <-> PCB component designator synchronization parity
+    sync_diff_count = 0
+    if sch_docs and snapshot.pcb_documents():
+        sch_des = {
+            c.designator
+            for c in snapshot.sch_components
+            if c.designator and c.add_into_pcb
+        }
+        pcb_des = {c.designator for c in snapshot.pcb_components if c.designator}
+        sch_only = sorted(sch_des - pcb_des)
+        pcb_only = sorted(pcb_des - sch_des)
+        if sch_only or pcb_only:
+            sync_diff_count = len(sch_only) + len(pcb_only)
+            findings.append(
+                Finding(
+                    rule_id="SCH-SYNC-01",
+                    severity="P0",
+                    category="sch_pcb_sync",
+                    message=(
+                        f"Schematic ↔ PCB component desynchronization: sch_only={sch_only[:10]}, "
+                        f"pcb_only={pcb_only[:10]}."
+                    ),
+                    evidence={"sch_only": sch_only, "pcb_only": pcb_only},
+                )
+            )
 
     bom_split_findings = find_bom_value_splits(snapshot.sch_components)
     findings.extend(bom_split_findings)
 
-    # Optional official `lceda-pro format validate` integration results
     format_error_count = 0
     for fv in format_validate_results or []:
         if not fv.get("ok"):
@@ -247,14 +325,17 @@ def run_schematic_gate(
     active_bom_parts = {
         (c.supplier_part or c.manufacturer_part).strip()
         for c in snapshot.sch_components
-        if c.add_into_bom and c.mount_type != "DNP" and (c.supplier_part or c.manufacturer_part).strip()
+        if c.add_into_bom
+        and c.mount_type != "DNP"
+        and (c.supplier_part or c.manufacturer_part).strip()
+        and (c.supplier_part or c.manufacturer_part).strip().upper() not in PLACEHOLDER_MPNS
     }
     has_p0 = any(f.severity == "P0" for f in findings)
     status = "SKIPPED" if not sch_docs else ("FAIL" if has_p0 else "PASS")
 
     return GateResult(
         gate_id="G2-SCHEMATIC",
-        title="Schematic WAL Hygiene & BOM Split Gate",
+        title="Schematic WAL Hygiene, Parity & BOM Split Gate",
         status=status,
         hard_blocking=True,
         findings=findings,
@@ -265,7 +346,9 @@ def run_schematic_gate(
             "unique_active_bom_parts": len(active_bom_parts),
             "unnamed_net_count": unnamed_net_count,
             "bom_split_count": len(bom_split_findings),
-            "collision_observation_count": len(observations),
+            "sch_pcb_sync_diff_count": sync_diff_count,
+            "collision_observation_count": sum(1 for o in observations if o.rule_id == "SCH-COL-01"),
+            "off_grid_observation_count": sum(1 for o in observations if o.rule_id == "SCH-GRID-01"),
             "malformed_wal_lines": malformed_count,
             "official_format_validate_errors": format_error_count,
         },

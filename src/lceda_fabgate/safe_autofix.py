@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .cam_dfm_gate import PASTE_DISABLE_SENTINEL_MIL, POWER_NET_HINTS, _is_paste_disabled, _pad_dimensions_mm
+from .cam_dfm_gate import PASTE_DISABLE_SENTINEL_MIL, POWER_NET_HINTS, _is_paste_disabled
 from .models import AutofixAction, AutofixSummary
 from .smt_filter import filter_cpl_to_smt_only
 from .wal_parser import (
@@ -26,6 +26,7 @@ from .wal_parser import (
     WalRecord,
     compute_path_sha256,
     load_project,
+    pad_dimensions_mm,
     pad_has_real_hole,
     resolve_eprj3_root,
 )
@@ -168,7 +169,7 @@ def _fix_pcb_document(
     # 1. PAD fixes: CAM-07 zombie deletion tombstones + CAM-02 paste sentinel closure
     for rec in doc.by_type("PAD"):
         p = rec.payload
-        w_mm, h_mm, ptype = _pad_dimensions_mm(p)
+        w_mm, h_mm, ptype = pad_dimensions_mm(p)
         des = str(p.get("designator") or p.get("parentDesignator") or "").strip()
         comp = comp_map.get(des)
 
