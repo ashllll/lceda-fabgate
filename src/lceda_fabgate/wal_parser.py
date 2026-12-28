@@ -287,7 +287,7 @@ class ProjectSnapshot:
             elif pads:
                 if any(p.layer_id == 12 or p.has_real_hole for p in pads):
                     mount = "THT"
-                else:
+                elif comp.mount_type != "THT":
                     mount = "SMD"
             elif pcb is not None and pcb.mount_type in {"THT", "SMD", "DNP"}:
                 mount = pcb.mount_type

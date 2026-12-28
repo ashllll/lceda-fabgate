@@ -88,10 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cam.add_argument("--deviations", help="Optional JSON file of documented physical deviations")
 
     # Stage 4B: Pure-SMT CPL filter
-    p_cpl = sub.add_parser("filter-cpl", help="Audit raw CPL and output pure-SMT CPL_SMT_ONLY.csv")
-    p_cpl.add_argument("cpl", help="Path to raw Pick-and-Place / CPL CSV")
+    p_cpl = sub.add_parser("filter-cpl", help="Audit raw CPL and output pure-SMT CPL_SMT_ONLY.{csv,xlsx}")
+    p_cpl.add_argument("cpl", help="Path to raw Pick-and-Place / CPL CSV or XLSX")
     p_cpl.add_argument("--project", help="Optional project path for authoritative EDA component metadata")
+    p_cpl.add_argument("--bom", help="Optional BOM CSV/XLSX path for BOM-vs-CPL SMD reconciliation")
     p_cpl.add_argument("--out", help="Output path for purified CPL_SMT_ONLY.csv")
+    p_cpl.add_argument("--out-xlsx", help="Optional output path for purified CPL_SMT_ONLY.xlsx")
 
     # Full read-only audit (Stage 0-4)
     p_audit = sub.add_parser("audit", help="Run full read-only Stage 0–4 (+ optional Stage 3 LLM & Stage 5 CLI) audit")
@@ -251,7 +253,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "filter-cpl":
         snap = load_project(args.project) if args.project else None
-        res, gate = filter_cpl_to_smt_only(args.cpl, snapshot=snap, output_csv=args.out)
+        res, gate = filter_cpl_to_smt_only(
+            args.cpl,
+            snapshot=snap,
+            output_csv=args.out,
+            output_xlsx=args.out_xlsx,
+            bom_path=args.bom,
+        )
         _print_json({"gate": gate.to_dict(), "excluded": [e.designator for e in res.excluded_rows]})
         return 0 if gate.status == "PASS" else 1
 
