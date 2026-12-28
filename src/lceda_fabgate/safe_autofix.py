@@ -30,6 +30,7 @@ from .smt_filter import filter_cpl_to_smt_only
 from .wal_parser import (
     ComponentMeta,
     PlacedPad,
+    ProjectSnapshot,
     WalDocument,
     WalSubDocument,
     compute_path_sha256,
@@ -38,6 +39,65 @@ from .wal_parser import (
     pad_has_real_hole,
     resolve_eprj3_root,
 )
+
+
+def verify_functional_contract_preserved(
+    before: ProjectSnapshot,
+    after: ProjectSnapshot,
+) -> None:
+    """Circuit-breaker invariant: autofix must NEVER alter component designators, coordinates, or pad-to-net bindings."""
+    before_mal = int(before.summary.get("malformed_line_count", 0))
+    after_mal = int(after.summary.get("malformed_line_count", 0))
+    if after_mal > before_mal:
+        raise RuntimeError(
+            f"Autofix functional contract violated: introduced malformed WAL lines ({before_mal} -> {after_mal})."
+        )
+
+    sch_before = sorted(c.designator for c in before.sch_components if c.designator)
+    sch_after = sorted(c.designator for c in after.sch_components if c.designator)
+    if sch_before != sch_after:
+        raise RuntimeError("Autofix functional contract violated: schematic designator set changed.")
+
+    coords_before = sorted(
+        (
+            c.designator,
+            round(c.x or 0.0, 3),
+            round(c.y or 0.0, 3),
+            round(c.angle or 0.0, 3),
+            c.layer_id,
+        )
+        for c in before.pcb_components
+        if c.designator
+    )
+    coords_after = sorted(
+        (
+            c.designator,
+            round(c.x or 0.0, 3),
+            round(c.y or 0.0, 3),
+            round(c.angle or 0.0, 3),
+            c.layer_id,
+        )
+        for c in after.pcb_components
+        if c.designator
+    )
+    if coords_before != coords_after:
+        raise RuntimeError("Autofix functional contract violated: PCB component coordinate/placement changed.")
+
+    pad_nets_before = {
+        (p.designator, p.pad_num, p.net_name)
+        for p in before.placed_pads
+        if not p.is_free_pad and p.designator
+    }
+    pad_nets_after = {
+        (p.designator, p.pad_num, p.net_name)
+        for p in after.placed_pads
+        if not p.is_free_pad and p.designator
+    }
+    if pad_nets_before != pad_nets_after:
+        diff = pad_nets_before.symmetric_difference(pad_nets_after)
+        raise RuntimeError(
+            f"Autofix functional contract violated: component pad-to-net bindings changed ({sorted(diff)[:5]})."
+        )
 
 
 def _format_wal_line(header: dict[str, Any], payload: dict[str, Any] | None) -> str:
@@ -669,6 +729,9 @@ def apply_safe_autofix(
                     after=len(smt_res.smt_only_rows),
                 )
             )
+
+    after_snapshot = load_project(copy_target)
+    verify_functional_contract_preserved(snapshot, after_snapshot)
 
     copy_after_sha = compute_path_sha256(copy_target)
     return AutofixSummary(

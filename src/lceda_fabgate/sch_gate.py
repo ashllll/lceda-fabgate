@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .models import Finding, GateResult
@@ -445,11 +446,48 @@ def _audit_collisions(doc: WalDocument) -> list[Finding]:
     return observations
 
 
+def _audit_png_freshness(
+    snapshot: ProjectSnapshot,
+    sch_png_dir: str | Path | None,
+) -> list[Finding]:
+    """Check `SCH-PNG-FRESH-01`: exported schematic sheet PNGs must have `mtime >= mtime(.esch2)`."""
+    if not sch_png_dir:
+        return []
+    pdir = Path(sch_png_dir).resolve()
+    if not pdir.is_dir():
+        return []
+    pngs_by_stem = {p.stem.lower(): p for p in pdir.rglob("*.png") if p.is_file()}
+    if not pngs_by_stem:
+        return []
+    root = Path(snapshot.root_path)
+    obs: list[Finding] = []
+    for doc in snapshot.sch_documents():
+        esch_file = root if root.is_file() else (root / doc.source_file)
+        if not esch_file.is_file():
+            continue
+        png_match = pngs_by_stem.get(Path(doc.source_file).stem.lower())
+        if png_match is not None and png_match.stat().st_mtime + 0.5 < esch_file.stat().st_mtime:
+            obs.append(
+                Finding(
+                    rule_id="SCH-PNG-FRESH-01",
+                    severity="P1",
+                    category="schematic_render_freshness",
+                    message=(
+                        f"Stale schematic PNG '{png_match.name}' is older than modified source "
+                        f"'{doc.source_file}' (re-export sheet PNG after saving .esch2)."
+                    ),
+                    location=str(png_match).replace("\\", "/"),
+                )
+            )
+    return obs
+
+
 def run_schematic_gate(
     snapshot: ProjectSnapshot,
     format_validate_results: list[dict[str, Any]] | None = None,
     *,
     allow_pcb_auto_nets: bool = False,
+    sch_png_dir: str | Path | None = None,
 ) -> GateResult:
     """Run Gate 2 schematic hygiene, BOM split, 5-unit grid, and SCH↔PCB sync checks."""
     findings: list[Finding] = []
@@ -536,6 +574,7 @@ def run_schematic_gate(
 
     single_pin_findings = _find_single_pin_named_nets(snapshot)
     findings.extend(single_pin_findings)
+    observations.extend(_audit_png_freshness(snapshot, sch_png_dir))
 
     # SCH <-> PCB component designator synchronization parity
     sync_diff_count = 0
