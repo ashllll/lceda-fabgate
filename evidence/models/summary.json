@@ -1,6 +1,6 @@
 {
-  "frozen_git_commit": "23899ae",
-  "fabgate_version": "0.4.0",
+  "frozen_git_commit": "453c00d",
+  "fabgate_version": "0.5.0",
   "suite": "cases/benchmark-suite.json",
   "unique_vendors_passed": 5,
   "passed_vendors": [
@@ -16,55 +16,60 @@
       "vendor_display": "Google",
       "model": "antigravity-acp/gemini-helium (Gemini Helium)",
       "host": "DSH (DeepSeek Harness) + Google Antigravity",
-      "frozen_git_commit": "23899ae",
+      "fabgate_version": "0.5.0",
+      "frozen_git_commit": "453c00d",
       "overall_pass": true,
       "evidence_json": "evidence/models/google.json",
       "evidence_md": "evidence/models/google.md",
-      "raw_sha256": "a3e84079ca006c2f67efe24f9bc89c8c45eef06bc574ab722d690fcb1c6c578a"
+      "raw_sha256": "e68cfeda2e0316ba773e2ffa9f1f2fd02bf2f7607670dbcf9f4185446f24bd31"
     },
     {
       "vendor": "deepseek",
       "vendor_display": "DeepSeek",
       "model": "deepseek-account/deepseek-flash (DeepSeek-V4.1-Flash)",
       "host": "DSH (DeepSeek Harness)",
-      "frozen_git_commit": "23899ae",
+      "fabgate_version": "0.5.0",
+      "frozen_git_commit": "453c00d",
       "overall_pass": true,
       "evidence_json": "evidence/models/deepseek.json",
       "evidence_md": "evidence/models/deepseek.md",
-      "raw_sha256": "78de17e998719675ce9bbd95fb8e0dc9b6e8fe7fb1ef06f4b2102fd7806048b7"
+      "raw_sha256": "fcbeb5b76ab7d6df9e74184626a1aa6be96b4882a64bd04074e16ddf1d9f5e4e"
     },
     {
       "vendor": "moonshot",
       "vendor_display": "Moonshot AI (月之暗面)",
       "model": "dsh-opencode-go/kimi-k3.2-flash (Kimi K3.2 Flash)",
       "host": "DSH (DeepSeek Harness)",
-      "frozen_git_commit": "23899ae",
+      "fabgate_version": "0.5.0",
+      "frozen_git_commit": "453c00d",
       "overall_pass": true,
       "evidence_json": "evidence/models/moonshot.json",
       "evidence_md": "evidence/models/moonshot.md",
-      "raw_sha256": "2047b03d54170da5772ece9354ab762460c34d3993807cbc6adf228c1dd443ad"
+      "raw_sha256": "7a49768e43dcca8892e4db1d55352f6b7e0ddeb8cbf4972be2980406b60c6437"
     },
     {
       "vendor": "meituan",
       "vendor_display": "Meituan (美团 LongCat)",
       "model": "dsh-opencode-go/longcat-2.5 (LongCat-2.5)",
       "host": "DSH (DeepSeek Harness)",
-      "frozen_git_commit": "23899ae",
+      "fabgate_version": "0.5.0",
+      "frozen_git_commit": "453c00d",
       "overall_pass": true,
       "evidence_json": "evidence/models/meituan.json",
       "evidence_md": "evidence/models/meituan.md",
-      "raw_sha256": "7d7e8e0de19adc3baa8f1e0063a38b4f8ce1d79950505cead79f6c3743c71194"
+      "raw_sha256": "1448b54da49c1209483687bd64f8ae97a5a1116ff1ad0a35abaa61f495118dd1"
     },
     {
       "vendor": "tencent",
       "vendor_display": "Tencent (腾讯混元 Hunyuan)",
       "model": "dsh-opencode-go/hy4-flash (Hy4.1 flash)",
       "host": "DSH (DeepSeek Harness)",
-      "frozen_git_commit": "23899ae",
+      "fabgate_version": "0.5.0",
+      "frozen_git_commit": "453c00d",
       "overall_pass": true,
       "evidence_json": "evidence/models/tencent.json",
       "evidence_md": "evidence/models/tencent.md",
-      "raw_sha256": "bd8885d0d91d1ac965b2f08bcf0c310983d3160a702b647f1182b5cc40e7ab72"
+      "raw_sha256": "1b907134ac181ff50fb0f03ef46600fdb494a8e88978a8f822371fba1ab70160"
     }
   ]
 }

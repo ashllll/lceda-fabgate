@@ -3,768 +3,194 @@
   "vendor_display": "Moonshot AI (月之暗面)",
   "model": "dsh-opencode-go/kimi-k3.2-flash (Kimi K3.2 Flash)",
   "host": "DSH (DeepSeek Harness)",
-  "fabgate_version": "0.4.0",
-  "frozen_git_commit": "23899ae",
+  "fabgate_version": "0.5.0",
+  "frozen_git_commit": "453c00d",
   "git_dirty": false,
-  "session_id": "session-45d4e10f-0016-4f2c-8d29-9b28319726af",
-  "run_id": "hrun-my7cy0qh-5e4ab3",
-  "started_at_utc": "2026-12-28T14:13:35Z",
-  "ended_at_utc": "2026-12-28T14:27:07Z",
-  "raw_agent_result_sha256": "2047b03d54170da5772ece9354ab762460c34d3993807cbc6adf228c1dd443ad",
+  "session_id": "session-ba489529-f946-4e3c-8b2c-7f1027652982",
+  "run_id": "hrun-my7g4g4i-57f0eb",
+  "started_at_utc": "2026-12-28T15:42:34Z",
+  "ended_at_utc": "2026-12-28T15:47:56Z",
+  "raw_agent_result_sha256": "7a49768e43dcca8892e4db1d55352f6b7e0ddeb8cbf4972be2980406b60c6437",
   "overall_pass": true,
   "reproducible_commands": [
     "python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project --datasheets cases/case1_xiao_baseboard_v14_1/datasheets --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe",
-    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --allow-pcb-auto-nets --no-probe",
-    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --deviations cases/case3_defect_injection/deviations.json --no-probe"
+    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --firmware cases/case2_pwm_fan_v5_autofix/firmware.yaml --allow-pcb-auto-nets --no-probe",
+    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --firmware cases/case3_defect_injection/firmware_bad.yaml --deviations cases/case3_defect_injection/deviations.json --no-probe"
   ],
   "agent_verified_payload": {
     "vendor": "moonshot",
-    "model": "dsh-opencode-go/kimi-k3.2-flash",
-    "host": "DSH (DeepSeek Harness)",
-    "git_commit": "23899ae",
+    "git_commit": "453c00d",
     "git_dirty": false,
-    "fabgate_version": "0.4.0",
-    "mode": "offline (--no-probe, PYTHONDONTWRITEBYTECODE=1, PYTHONPATH=src)",
-    "output_dir": "<scratch>/multi_vendor_bench/moonshot",
-    "cases": [
-      {
-        "case_id": "case1_baseboard_v14_1",
-        "passed": true,
-        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "release_allowed": false,
-        "total_p0_findings": 0,
-        "total_observations": 2,
-        "total_deviations": 1,
-        "deviation_ids": [
-          "OBS-RT-33"
-        ],
-        "deviations": [
-          {
-            "rule_id": "OBS-RT-33",
-            "location": "(12.4, 28.1) mm",
-            "net": "BAT_NEG",
-            "measured_geometry": "0.339 mm center clearance",
-            "reason_unfixable": "Locked 4-wire Kelvin sense footprint geometry on RSENSE",
-            "retest_condition": "Re-evaluate only if sense resistor package changes"
-          }
-        ],
-        "observations_summary": [
-          "DOC-POST-01 (INFO): post_fab 台架项 C1-BF-01（SGM62112 在 800 mA 负载下的升压效率与纹波）PENDING，属投板后台架项，不阻断投板",
-          "SCH-COL-01 (P2): 2_MCU.esch2 在 (103.0, 583.0) 处属性标签 PM2.54-1x7PZZ-H5.7 叠字，纯外观观察项"
-        ],
-        "gate_status": {
-          "G1-DATASHEET": "PASS",
-          "G2-SCHEMATIC": "PASS",
-          "G3-ELEC-MECH": "PASS",
-          "G4-CAM-DFM": "PASS",
-          "G4-SMT-CPL": "PASS"
-        },
-        "key_metrics": {
-          "pdf_valid": "13/13（%PDF- 魔数与 SHA-256 通过），14 个关键有源器件手册齐全，pre_fab 未决 0",
-          "schematic": "2 个图页，64 个器件，30 个有效 BOM 料号，unnamed_net=0，bom_split=0，sch_pcb_sync_diff=0",
-          "cam": "钢网图形 148，阻焊 290，过孔钻 177，THT 钻 72；钢网/过孔入阻焊/DNP 漏锡/THT 锡膏均 0 违例",
-          "cpl_smt_only_rows": 42,
-          "cpl_raw_rows": 42
-        },
-        "stage3_summary": {
-          "verdict": "PASS",
-          "z_axis": [
-            {
-              "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "z_axis_conclusion": "H5.7 排母(5.7±0.15mm) + 塑高 2.5mm 公针 + 10mm 顶针（自由 10.0/压底 7.6/工作 8.5mm）：Z_gap 标称 8.2mm [7.9, 8.5]，压死下限 7.9mm、悬空上限 9.5mm，压缩量 1.5~2.1mm，处于有效行程内，无过压/断路风险。",
-          "signoff_items_checked": 2,
-          "signoff_unresolved": 0,
-          "signoff_details": "S3-01 (ELEC-04) XIAO ESP32-S3 背面 10 焊盘 JTAG/USB 坐标与网络映射对照官方引脚图 p.2 核验 VERIFIED；S3-02 (MECH-03) 26.8mm USB-C 带壳插拔走廊 3D 核验 VERIFIED；LLM 厂商深审未指定 --vendor 故 SKIPPED。",
-          "unverified_boundaries": [
-            "EDA desktop CLI probe was skipped (--no-probe).",
-            "Official `lceda-pro format validate` was not enabled in this run.",
-            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
-          ],
-          "conclusion": "Stage 3 电气/机械硬门禁 PASS、签核 2/2 闭环；因 --no-probe 离线未做官方 format validate 与无头冷重开原生 ERC/DRC，诚实降级为 OFFLINE_CLEAN_UNVERIFIED（release_allowed=false），不伪造 RELEASE_ALLOWED。唯一 deviation OBS-RT-33（BAT_NEG 在 (12.4,28.1)mm 处 0.339mm 中心间距，RSENSE 四线开尔文封装锁定几何）经 deviations.json 正式豁免，换封装时再复评。"
-        },
-        "report_json_path": "<scratch>/multi_vendor_bench/moonshot/case1_report.json/fabgate-report.json",
-        "note": "CLI 的 --out 为输出目录：报告落在 <out>/case1_report.json/fabgate-report.json（及 .md）；进程退出码 1 对应非 RELEASE_ALLOWED 裁决。"
+    "overall_pass": true,
+    "fabgate_version": "0.5.0",
+    "repo_path": "<repo_root>",
+    "output_dir": "<scratch>/multi_vendor_bench_v05/moonshot",
+    "skill_md_read": true,
+    "git_checks": {
+      "initial": {
+        "commit": "453c00d",
+        "git_dirty": false,
+        "porcelain": ""
       },
-      {
-        "case_id": "case2_pwm_fan_defects",
-        "passed": true,
-        "audit_release_verdict": "RELEASE_BLOCKED",
-        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "audit_total_p0_findings": 64,
-        "total_p0_findings_after_autofix": 0,
-        "audit_p0_by_gate": {
-          "G1-DATASHEET": 0,
-          "G2-SCHEMATIC": 38,
-          "G3-ELEC-MECH": 0,
-          "G4-CAM-DFM": 3,
-          "G4-SMT-CPL": 23
-        },
-        "audit_p0_by_rule": {
-          "SCH-NET-01": 37,
-          "SCH-LB-11": 1,
-          "CAM-04": 2,
-          "CAM-06": 1,
-          "SMT-02": 23
-        },
-        "audit_p0_note": "audit 未加 --allow-pcb-auto-nets，检出 64 个 P0（G2 38、G4-CAM-DFM 3、G4-SMT-CPL 23，G1 与 G3 为 0）；其中原始 CPL 129 行中混入 23 行 THT/DNP/顶针件（SMT-02）。",
-        "autofix_action_count": 5,
-        "whitelist_fix_actions_executed": 5,
-        "autofix_fix_ids": [
-          "FIX-BOM-VALUE",
-          "FIX-POUR-CONNECT",
-          "FIX-POUR-RULE",
-          "FIX-SILK-MIRROR",
-          "FIX-SMT-CPL"
-        ],
-        "autofix_before_p0_count": 27,
-        "autofix_after_p0_count": 0,
-        "autofix_fixed_p0_delta": 27,
-        "autofix_p0_note": "autofix 带 --allow-pcb-auto-nets，豁免的 PCB 自动网名转为观察项（修复后 total_observations=39），因此 autofix 修复前基线为 27 个 P0（而非不带该开关 audit 的 64 个），白名单修复将这 27 个 P0 全部清零。",
-        "autofix_actions": [
-          {
-            "fix_id": "FIX-BOM-VALUE",
-            "rule_id": "SCH-LB-11",
-            "designator": "C6",
-            "description": "Unified ATTR Value for part 'C307331' on C6."
-          },
-          {
-            "fix_id": "FIX-POUR-RULE",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Fixed RULE copperRegion track connType from 'NON_CONNECT' to 'DIRECT'."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'POUR_TOP_GND' (GND) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-SILK-MIRROR",
-            "rule_id": "CAM-06",
-            "designator": null,
-            "description": "Reset bottom silkscreen 'XIAO ESP32-S3 4-LAYER PWM FAN CONTROLLER v5.0' mirror flag to false."
-          },
-          {
-            "fix_id": "FIX-SMT-CPL",
-            "rule_id": "SMT-02",
-            "designator": null,
-            "description": "Generated pure-SMT CPL excluding 23 low-temp THT / DNP part(s)."
-          }
-        ],
-        "source_project_untouched": true,
-        "copy_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/copy/project",
-        "cpl_smt_only_data_rows": 106,
-        "cpl_smt_only_physical_lines": 107,
-        "cpl_smt_only_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/CPL_SMT_ONLY.csv",
-        "total_observations_after_autofix": 39,
-        "gate_status_after_autofix": {
-          "G1-DATASHEET": "PASS",
-          "G2-SCHEMATIC": "PASS",
-          "G3-ELEC-MECH": "PASS",
-          "G4-CAM-DFM": "PASS",
-          "G4-SMT-CPL": "PASS"
-        },
-        "stage3_summary": {
-          "verdict": "PASS（修复前与修复后均 PASS）",
-          "z_axis": [
-            {
-              "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "z_axis_conclusion": "Board B v5 H5.7 排母 + PA=4.0mm 公针塑高 + 10mm 顶针：Z_gap 标称 8.2mm [7.9, 8.5]，上下限 7.9/9.5mm，压缩量 1.5~2.1mm，接触可靠。",
-          "signoff_items_checked": 1,
-          "signoff_unresolved": 0,
-          "signoff_details": "C2-S3-01 (ELEC-01) TPS552892 电源良好 PG 上拉至本机 VCC_552892 而非 3V3（防跨域上拉超绝对最大额定）对照 TI SLVSGP7 手册 Abs Max p.6 核验 VERIFIED；签核 1/1 闭环。",
-          "electrical_and_cam_after": "白名单修复：C6 (C307331) BOM 隐藏 Value 拆行（SCH-LB-11→FIX-BOM-VALUE）、RULE copperRegion 敷铜 NON_CONNECT 改 DIRECT 及 POUR_TOP_GND 优先级/连接归一（CAM-04→FIX-POUR-RULE / FIX-POUR-CONNECT）、底层丝印 v5.0 镜像反字复位（CAM-06→FIX-SILK-MIRROR）、纯贴片 CPL 剔除 23 个低温 THT/DNP 件（SMT-02→FIX-SMT-CPL）。修复后 106 实贴 SMD 行 == 预期 106 有源 SMD，0 非贴片残留，0 P0。",
-          "unverified_boundaries": [
-            "EDA desktop CLI probe was skipped (--no-probe).",
-            "Official `lceda-pro format validate` was not enabled in this run.",
-            "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
-            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
-          ],
-          "conclusion": "白名单 5 项修复在独立副本完成且源工程字节未动，Stage 3 电气/机械 PASS、0 P0；剩余 39 项观察主要为 --allow-pcb-auto-nets 豁免的自动网名。离线未跑 Gerber 目录 CAM 与无头冷重开 ERC/DRC，裁决诚实停留在 OFFLINE_CLEAN_UNVERIFIED，尚不能直接投板放行。"
-        },
-        "audit_report_json_path": "<scratch>/multi_vendor_bench/moonshot/case2_audit.json/fabgate-report.json",
-        "autofix_report_json_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/fabgate-report.json"
-      },
-      {
-        "case_id": "case3_anomaly_injection",
-        "passed": true,
-        "release_verdict": "RELEASE_BLOCKED",
-        "release_allowed": false,
-        "total_p0_findings_after_autofix": 8,
-        "total_observations_after_autofix": 2,
-        "total_deviations": 1,
-        "autofix_before_p0_count": 20,
-        "autofix_after_p0_count": 8,
-        "whitelist_fixed_p0_delta": 12,
-        "whitelist_target_met": true,
-        "autofix_action_count": 8,
-        "whitelist_fix_type_count": 6,
-        "count_clarification": "官方测试契约（tests/test_bundled_three_cases.py）验收口径为 fixed_p0_delta >= 9：本次副本白名单修复净消除 12 个 P0（20→8，满足并超过 9 项指标）；对应 actions 列表为 8 条原子动作，覆盖 6 类白名单修复器（FIX-BOM-VALUE、FIX-PASTE-SENTINEL×2、FIX-ZOMBIE-PAD、FIX-POUR-CONNECT×2、FIX-SILK-MIRROR、FIX-SMT-CPL）。",
-        "autofix_fix_ids": [
-          "FIX-BOM-VALUE",
-          "FIX-PASTE-SENTINEL",
-          "FIX-POUR-CONNECT",
-          "FIX-SILK-MIRROR",
-          "FIX-SMT-CPL",
-          "FIX-ZOMBIE-PAD"
-        ],
-        "autofix_actions": [
-          {
-            "fix_id": "FIX-BOM-VALUE",
-            "rule_id": "SCH-LB-11",
-            "designator": "R2",
-            "description": "Unified ATTR Value for part 'C25804' on R2."
-          },
-          {
-            "fix_id": "FIX-PASTE-SENTINEL",
-            "rule_id": "CAM-02",
-            "designator": "PG1",
-            "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel."
-          },
-          {
-            "fix_id": "FIX-PASTE-SENTINEL",
-            "rule_id": "CAM-02",
-            "designator": "C99",
-            "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel."
-          },
-          {
-            "fix_id": "FIX-ZOMBIE-PAD",
-            "rule_id": "CAM-07",
-            "designator": "MH1",
-            "description": "Emitted WAL tombstone to remove zero-size padType='NONE' free zombie pad."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'pour_vin' (VIN_12V) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'pour_gnd' (GND) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-SILK-MIRROR",
-            "rule_id": "CAM-06",
-            "designator": null,
-            "description": "Reset bottom silkscreen 'REV 1.0 CASE3' mirror flag to false."
-          },
-          {
-            "fix_id": "FIX-SMT-CPL",
-            "rule_id": "SMT-02",
-            "designator": null,
-            "description": "Generated pure-SMT CPL excluding 3 low-temp THT / DNP part(s)."
-          }
-        ],
-        "cpl_smt_only_data_rows": 5,
-        "cpl_smt_only_physical_lines": 6,
-        "cpl_smt_only_path": "<scratch>/multi_vendor_bench/moonshot/case3_demo/CPL_SMT_ONLY.csv",
-        "cpl_raw_rows_excluded_tht_dnp": 3,
-        "source_project_untouched": true,
-        "cold_reopen_verified": false,
-        "remaining_p0_findings": [
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Invalid PDF file 'SGM62112.pdf': missing '%PDF-' magic header (detected HTML_MASQUERADE, 172 bytes)"
-          },
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-02",
-            "severity": "P0",
-            "designator": "U2",
-            "net": null,
-            "message": "Active key component U2 (SGM62112) has no verified local %PDF- datasheet."
-          },
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-03",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Unresolved pre_fab freeze item [PF-02]: Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin"
-          },
-          {
-            "gate_id": "G2-SCHEMATIC",
-            "rule_id": "SCH-NET-01",
-            "severity": "P0",
-            "designator": null,
-            "net": "$2N101",
-            "message": "Unnamed auto-generated net '$2N101' found on WIRE (w_unnamed)."
-          },
-          {
-            "gate_id": "G2-SCHEMATIC",
-            "rule_id": "SCH-SYNC-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Schematic ↔ PCB component desynchronization: sch_only=['JX1', 'R1', 'R2', 'R3', 'U1', 'U2'], pcb_only=[]."
-          },
-          {
-            "gate_id": "G3-ELEC-MECH",
-            "rule_id": "MECH-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Z-axis stackup 'Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)' fails tolerance closure: Z_gap_max (11.30 mm) > H_free - 0.50 mm (9.50 mm) [OPEN-CIRCUIT RISK]."
-          },
-          {
-            "gate_id": "G4-CAM-DFM",
-            "rule_id": "CAM-03",
-            "severity": "P0",
-            "designator": "U2",
-            "net": "GND",
-            "message": "Large thermal EP on U2.17 (3.00x3.00 mm, area=9.00 mm²) lacks segmented layerId=7/8 paste windows."
-          },
-          {
-            "gate_id": "G4-CAM-DFM",
-            "rule_id": "CAM-08",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Asymmetric structural LAYER_PHYS pair [1] (8.283 mil) vs [5] (5.000 mil) — risks reflow board warpage."
-          }
-        ],
-        "remaining_p0_rules": [
-          "CAM-03",
-          "CAM-08",
-          "DOC-01",
-          "DOC-02",
-          "DOC-03",
-          "MECH-01",
-          "SCH-NET-01",
-          "SCH-SYNC-01"
-        ],
-        "stage3_summary": {
-          "verdict": "FAIL（G3-ELEC-MECH 硬阻断）",
-          "z_axis": [
-            {
-              "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
-              "ok": false,
-              "z_gap_nom_mm": 11.0,
-              "z_gap_min_mm": 10.7,
-              "z_gap_max_mm": 11.3,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": -1.3,
-              "max_compression_mm": -0.7
-            }
-          ],
-          "z_axis_conclusion": "MECH-01 P0：H=8.50mm 排母(±0.15) + 2.5mm 公针塑高 + 10mm 自由顶针使 Z_gap 标称 11.0mm [10.7, 11.3]，超出 open_limit 9.5mm（H_free - 0.50mm）；压缩量 -1.3~-0.7mm 为负值，顶针完全未压缩接触，构成 Z 轴悬空开路（crush_limit 7.9mm 未触发，纯开路问题）。",
-          "signoff_items_checked": 0,
-          "signoff_unresolved": 0,
-          "signoff_details": "stage3-signoff.json 无 signoff_items（仅含错误的 z_axis_stacks 参数），电气签核项为 0；LLM 深审 SKIPPED。",
-          "other_non_whitelist_blocks": "其余 7 个非白名单 P0：DOC-01（SGM62112.pdf 为 172B 403 HTML 假 PDF）、DOC-02（U2 SGM62112 无有效本地手册）、DOC-03（pre_fab 冻结项 PF-02 Z 轴叠高核验仍 OPEN）、SCH-NET-01（$2N101 未命名自动网名）、SCH-SYNC-01（原理图 JX1,R1,R2,R3,U1,U2 共 6 个位号未同步 PCB）、CAM-03（U2.17 3x3mm GND 散热 EP 无钢网分窗）、CAM-08（结构介质层 8.283 mil vs 5.000 mil 不对称）。另保留 OBS-RT-33 deviation 1 项（0.339mm 同网开尔文焊盘几何）。",
-          "conclusion": "副本修复严格限定在白名单内，对 403 假手册、Z 轴悬空断路等 8 个非白名单 P0 诚实维持 RELEASE_BLOCKED（release_allowed=false），未伪清零，也未把离线未冷重开的副本伪标为 RELEASE_ALLOWED。"
-        },
-        "manual_fix_steps": [
-          "【DOC-01 / DOC-02 假手册】从圣邦微(SGMICRO)官网或立创商城 C512345 下载真正的 SGM62112 原厂数据手册，替换 datasheets/SGM62112.pdf（当前为 172 字节 403 HTML，sha256=5baf69eb...，缺 %PDF- 魔数）；校验文件头为 %PDF- 并按 datasheets-manifest.json 更新其 SHA-256 与字节大小，重跑 Stage 1 check-docs 直至 DOC-01/DOC-02 消除。",
-          "【MECH-01 Z 轴悬空断路 + DOC-03 PF-02 未冻结】H=8.50mm 排母 + 2.5mm 塑高 + 10mm 顶针产生 Z_gap 标称 11.0mm [10.7, 11.3]（压缩量 -1.3~-0.7mm，超出 9.5mm 断路上限）。二选一：a) 改用 H=5.7mm 排母（Z_gap 标称 8.2mm [7.9, 8.5]，压缩量 1.5~2.1mm）；b) 更换自由高度与工作行程匹配的长顶针（例如自由高约 13~14mm、压底行程保证 Z_gap_min=10.7mm 处仍留有正压缩量且最大压缩不超工作行程），重算确认压缩量恒正且不超压。硬件改型后更新 stage3-signoff.json 的 Z 轴参数并将 fabgate-checklist.json 中 PF-02 置为 VERIFIED（附实测/3D 证据）。",
-          "【SCH-NET-01 $2N101 自动网名】在原理图 sheet1.esch2 中给导线记录 w_unnamed 添加明确的功能网络标签（按电路含义命名，禁止 $1N/$2N 自动名），消除 SCH-NET-01。",
-          "【SCH-SYNC-01 原理图与 PCB 失步】副本中 PCB 缺少 JX1、R1、R2、R3、U1、U2 共 6 个位号（sch_only=6, pcb_only=[]）。在嘉立创EDA专业版中执行设计更新/导入变更到 PCB，把 6 个封装及网络同步到 board.epcb2，确认 SCH-PCB 位号差异为 0。",
-          "【CAM-03 U2.17 散热焊盘无分窗钢网】PCB 中 U2 的 3.00x3.00mm（9.00mm²）GND 散热 EP（pad_u2_ep）未做钢网分割，易形成热沉/焊料不足或桥连。将顶面钢网（layerId=7）改为 4~9 宫格分窗（单窗约 0.8~1.2mm、间隙 0.2~0.25mm，总开窗面积约为焊盘面积 50%~75%）。",
-          "【CAM-08 结构介质层不对称】board.epcb2 叠层 LAYER_PHYS 中对称介质层厚度 8.283 mil vs 5.000 mil 不一致，回流有翘曲风险。在叠层管理器中调整芯板/半固化片厚度使上下对称介质一致，并核对目标总板厚。",
-          "【修复后闭环复验】从修复后的独立副本重新导出 Gerber/钻孔/原生 CPL（不可复用修复前 gerber 目录，避免旧钢网误报），重跑 python -m lceda_fabgate audit <fixed_copy> ... --no-probe 确认 P0=0、仅保留已评审 deviation OBS-RT-33；正式放行前再运行无头 lceda-pro 冷重开执行原生 ERC、重铺铜、飞线=0 与严格 DRC 检查。"
-        ],
-        "report_json_path": "<scratch>/multi_vendor_bench/moonshot/case3_demo/fabgate-report.json"
-      }
-    ],
-    "cases_by_id": {
-      "case1_baseboard_v14_1": {
-        "case_id": "case1_baseboard_v14_1",
-        "passed": true,
-        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "release_allowed": false,
-        "total_p0_findings": 0,
-        "total_observations": 2,
-        "total_deviations": 1,
-        "deviation_ids": [
-          "OBS-RT-33"
-        ],
-        "deviations": [
-          {
-            "rule_id": "OBS-RT-33",
-            "location": "(12.4, 28.1) mm",
-            "net": "BAT_NEG",
-            "measured_geometry": "0.339 mm center clearance",
-            "reason_unfixable": "Locked 4-wire Kelvin sense footprint geometry on RSENSE",
-            "retest_condition": "Re-evaluate only if sense resistor package changes"
-          }
-        ],
-        "observations_summary": [
-          "DOC-POST-01 (INFO): post_fab 台架项 C1-BF-01（SGM62112 在 800 mA 负载下的升压效率与纹波）PENDING，属投板后台架项，不阻断投板",
-          "SCH-COL-01 (P2): 2_MCU.esch2 在 (103.0, 583.0) 处属性标签 PM2.54-1x7PZZ-H5.7 叠字，纯外观观察项"
-        ],
-        "gate_status": {
-          "G1-DATASHEET": "PASS",
-          "G2-SCHEMATIC": "PASS",
-          "G3-ELEC-MECH": "PASS",
-          "G4-CAM-DFM": "PASS",
-          "G4-SMT-CPL": "PASS"
-        },
-        "key_metrics": {
-          "pdf_valid": "13/13（%PDF- 魔数与 SHA-256 通过），14 个关键有源器件手册齐全，pre_fab 未决 0",
-          "schematic": "2 个图页，64 个器件，30 个有效 BOM 料号，unnamed_net=0，bom_split=0，sch_pcb_sync_diff=0",
-          "cam": "钢网图形 148，阻焊 290，过孔钻 177，THT 钻 72；钢网/过孔入阻焊/DNP 漏锡/THT 锡膏均 0 违例",
-          "cpl_smt_only_rows": 42,
-          "cpl_raw_rows": 42
-        },
-        "stage3_summary": {
-          "verdict": "PASS",
-          "z_axis": [
-            {
-              "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "z_axis_conclusion": "H5.7 排母(5.7±0.15mm) + 塑高 2.5mm 公针 + 10mm 顶针（自由 10.0/压底 7.6/工作 8.5mm）：Z_gap 标称 8.2mm [7.9, 8.5]，压死下限 7.9mm、悬空上限 9.5mm，压缩量 1.5~2.1mm，处于有效行程内，无过压/断路风险。",
-          "signoff_items_checked": 2,
-          "signoff_unresolved": 0,
-          "signoff_details": "S3-01 (ELEC-04) XIAO ESP32-S3 背面 10 焊盘 JTAG/USB 坐标与网络映射对照官方引脚图 p.2 核验 VERIFIED；S3-02 (MECH-03) 26.8mm USB-C 带壳插拔走廊 3D 核验 VERIFIED；LLM 厂商深审未指定 --vendor 故 SKIPPED。",
-          "unverified_boundaries": [
-            "EDA desktop CLI probe was skipped (--no-probe).",
-            "Official `lceda-pro format validate` was not enabled in this run.",
-            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
-          ],
-          "conclusion": "Stage 3 电气/机械硬门禁 PASS、签核 2/2 闭环；因 --no-probe 离线未做官方 format validate 与无头冷重开原生 ERC/DRC，诚实降级为 OFFLINE_CLEAN_UNVERIFIED（release_allowed=false），不伪造 RELEASE_ALLOWED。唯一 deviation OBS-RT-33（BAT_NEG 在 (12.4,28.1)mm 处 0.339mm 中心间距，RSENSE 四线开尔文封装锁定几何）经 deviations.json 正式豁免，换封装时再复评。"
-        },
-        "report_json_path": "<scratch>/multi_vendor_bench/moonshot/case1_report.json/fabgate-report.json",
-        "note": "CLI 的 --out 为输出目录：报告落在 <out>/case1_report.json/fabgate-report.json（及 .md）；进程退出码 1 对应非 RELEASE_ALLOWED 裁决。"
-      },
-      "case2_pwm_fan_defects": {
-        "case_id": "case2_pwm_fan_defects",
-        "passed": true,
-        "audit_release_verdict": "RELEASE_BLOCKED",
-        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "audit_total_p0_findings": 64,
-        "total_p0_findings_after_autofix": 0,
-        "audit_p0_by_gate": {
-          "G1-DATASHEET": 0,
-          "G2-SCHEMATIC": 38,
-          "G3-ELEC-MECH": 0,
-          "G4-CAM-DFM": 3,
-          "G4-SMT-CPL": 23
-        },
-        "audit_p0_by_rule": {
-          "SCH-NET-01": 37,
-          "SCH-LB-11": 1,
-          "CAM-04": 2,
-          "CAM-06": 1,
-          "SMT-02": 23
-        },
-        "audit_p0_note": "audit 未加 --allow-pcb-auto-nets，检出 64 个 P0（G2 38、G4-CAM-DFM 3、G4-SMT-CPL 23，G1 与 G3 为 0）；其中原始 CPL 129 行中混入 23 行 THT/DNP/顶针件（SMT-02）。",
-        "autofix_action_count": 5,
-        "whitelist_fix_actions_executed": 5,
-        "autofix_fix_ids": [
-          "FIX-BOM-VALUE",
-          "FIX-POUR-CONNECT",
-          "FIX-POUR-RULE",
-          "FIX-SILK-MIRROR",
-          "FIX-SMT-CPL"
-        ],
-        "autofix_before_p0_count": 27,
-        "autofix_after_p0_count": 0,
-        "autofix_fixed_p0_delta": 27,
-        "autofix_p0_note": "autofix 带 --allow-pcb-auto-nets，豁免的 PCB 自动网名转为观察项（修复后 total_observations=39），因此 autofix 修复前基线为 27 个 P0（而非不带该开关 audit 的 64 个），白名单修复将这 27 个 P0 全部清零。",
-        "autofix_actions": [
-          {
-            "fix_id": "FIX-BOM-VALUE",
-            "rule_id": "SCH-LB-11",
-            "designator": "C6",
-            "description": "Unified ATTR Value for part 'C307331' on C6."
-          },
-          {
-            "fix_id": "FIX-POUR-RULE",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Fixed RULE copperRegion track connType from 'NON_CONNECT' to 'DIRECT'."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'POUR_TOP_GND' (GND) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-SILK-MIRROR",
-            "rule_id": "CAM-06",
-            "designator": null,
-            "description": "Reset bottom silkscreen 'XIAO ESP32-S3 4-LAYER PWM FAN CONTROLLER v5.0' mirror flag to false."
-          },
-          {
-            "fix_id": "FIX-SMT-CPL",
-            "rule_id": "SMT-02",
-            "designator": null,
-            "description": "Generated pure-SMT CPL excluding 23 low-temp THT / DNP part(s)."
-          }
-        ],
-        "source_project_untouched": true,
-        "copy_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/copy/project",
-        "cpl_smt_only_data_rows": 106,
-        "cpl_smt_only_physical_lines": 107,
-        "cpl_smt_only_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/CPL_SMT_ONLY.csv",
-        "total_observations_after_autofix": 39,
-        "gate_status_after_autofix": {
-          "G1-DATASHEET": "PASS",
-          "G2-SCHEMATIC": "PASS",
-          "G3-ELEC-MECH": "PASS",
-          "G4-CAM-DFM": "PASS",
-          "G4-SMT-CPL": "PASS"
-        },
-        "stage3_summary": {
-          "verdict": "PASS（修复前与修复后均 PASS）",
-          "z_axis": [
-            {
-              "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "z_axis_conclusion": "Board B v5 H5.7 排母 + PA=4.0mm 公针塑高 + 10mm 顶针：Z_gap 标称 8.2mm [7.9, 8.5]，上下限 7.9/9.5mm，压缩量 1.5~2.1mm，接触可靠。",
-          "signoff_items_checked": 1,
-          "signoff_unresolved": 0,
-          "signoff_details": "C2-S3-01 (ELEC-01) TPS552892 电源良好 PG 上拉至本机 VCC_552892 而非 3V3（防跨域上拉超绝对最大额定）对照 TI SLVSGP7 手册 Abs Max p.6 核验 VERIFIED；签核 1/1 闭环。",
-          "electrical_and_cam_after": "白名单修复：C6 (C307331) BOM 隐藏 Value 拆行（SCH-LB-11→FIX-BOM-VALUE）、RULE copperRegion 敷铜 NON_CONNECT 改 DIRECT 及 POUR_TOP_GND 优先级/连接归一（CAM-04→FIX-POUR-RULE / FIX-POUR-CONNECT）、底层丝印 v5.0 镜像反字复位（CAM-06→FIX-SILK-MIRROR）、纯贴片 CPL 剔除 23 个低温 THT/DNP 件（SMT-02→FIX-SMT-CPL）。修复后 106 实贴 SMD 行 == 预期 106 有源 SMD，0 非贴片残留，0 P0。",
-          "unverified_boundaries": [
-            "EDA desktop CLI probe was skipped (--no-probe).",
-            "Official `lceda-pro format validate` was not enabled in this run.",
-            "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
-            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
-          ],
-          "conclusion": "白名单 5 项修复在独立副本完成且源工程字节未动，Stage 3 电气/机械 PASS、0 P0；剩余 39 项观察主要为 --allow-pcb-auto-nets 豁免的自动网名。离线未跑 Gerber 目录 CAM 与无头冷重开 ERC/DRC，裁决诚实停留在 OFFLINE_CLEAN_UNVERIFIED，尚不能直接投板放行。"
-        },
-        "audit_report_json_path": "<scratch>/multi_vendor_bench/moonshot/case2_audit.json/fabgate-report.json",
-        "autofix_report_json_path": "<scratch>/multi_vendor_bench/moonshot/case2_fixed/fabgate-report.json"
-      },
-      "case3_anomaly_injection": {
-        "case_id": "case3_anomaly_injection",
-        "passed": true,
-        "release_verdict": "RELEASE_BLOCKED",
-        "release_allowed": false,
-        "total_p0_findings_after_autofix": 8,
-        "total_observations_after_autofix": 2,
-        "total_deviations": 1,
-        "autofix_before_p0_count": 20,
-        "autofix_after_p0_count": 8,
-        "whitelist_fixed_p0_delta": 12,
-        "whitelist_target_met": true,
-        "autofix_action_count": 8,
-        "whitelist_fix_type_count": 6,
-        "count_clarification": "官方测试契约（tests/test_bundled_three_cases.py）验收口径为 fixed_p0_delta >= 9：本次副本白名单修复净消除 12 个 P0（20→8，满足并超过 9 项指标）；对应 actions 列表为 8 条原子动作，覆盖 6 类白名单修复器（FIX-BOM-VALUE、FIX-PASTE-SENTINEL×2、FIX-ZOMBIE-PAD、FIX-POUR-CONNECT×2、FIX-SILK-MIRROR、FIX-SMT-CPL）。",
-        "autofix_fix_ids": [
-          "FIX-BOM-VALUE",
-          "FIX-PASTE-SENTINEL",
-          "FIX-POUR-CONNECT",
-          "FIX-SILK-MIRROR",
-          "FIX-SMT-CPL",
-          "FIX-ZOMBIE-PAD"
-        ],
-        "autofix_actions": [
-          {
-            "fix_id": "FIX-BOM-VALUE",
-            "rule_id": "SCH-LB-11",
-            "designator": "R2",
-            "description": "Unified ATTR Value for part 'C25804' on R2."
-          },
-          {
-            "fix_id": "FIX-PASTE-SENTINEL",
-            "rule_id": "CAM-02",
-            "designator": "PG1",
-            "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel."
-          },
-          {
-            "fix_id": "FIX-PASTE-SENTINEL",
-            "rule_id": "CAM-02",
-            "designator": "C99",
-            "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel."
-          },
-          {
-            "fix_id": "FIX-ZOMBIE-PAD",
-            "rule_id": "CAM-07",
-            "designator": "MH1",
-            "description": "Emitted WAL tombstone to remove zero-size padType='NONE' free zombie pad."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'pour_vin' (VIN_12V) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-POUR-CONNECT",
-            "rule_id": "CAM-04",
-            "designator": null,
-            "description": "Normalized pour 'pour_gnd' (GND) ordering / connection mode."
-          },
-          {
-            "fix_id": "FIX-SILK-MIRROR",
-            "rule_id": "CAM-06",
-            "designator": null,
-            "description": "Reset bottom silkscreen 'REV 1.0 CASE3' mirror flag to false."
-          },
-          {
-            "fix_id": "FIX-SMT-CPL",
-            "rule_id": "SMT-02",
-            "designator": null,
-            "description": "Generated pure-SMT CPL excluding 3 low-temp THT / DNP part(s)."
-          }
-        ],
-        "cpl_smt_only_data_rows": 5,
-        "cpl_smt_only_physical_lines": 6,
-        "cpl_smt_only_path": "<scratch>/multi_vendor_bench/moonshot/case3_demo/CPL_SMT_ONLY.csv",
-        "cpl_raw_rows_excluded_tht_dnp": 3,
-        "source_project_untouched": true,
-        "cold_reopen_verified": false,
-        "remaining_p0_findings": [
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Invalid PDF file 'SGM62112.pdf': missing '%PDF-' magic header (detected HTML_MASQUERADE, 172 bytes)"
-          },
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-02",
-            "severity": "P0",
-            "designator": "U2",
-            "net": null,
-            "message": "Active key component U2 (SGM62112) has no verified local %PDF- datasheet."
-          },
-          {
-            "gate_id": "G1-DATASHEET",
-            "rule_id": "DOC-03",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Unresolved pre_fab freeze item [PF-02]: Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin"
-          },
-          {
-            "gate_id": "G2-SCHEMATIC",
-            "rule_id": "SCH-NET-01",
-            "severity": "P0",
-            "designator": null,
-            "net": "$2N101",
-            "message": "Unnamed auto-generated net '$2N101' found on WIRE (w_unnamed)."
-          },
-          {
-            "gate_id": "G2-SCHEMATIC",
-            "rule_id": "SCH-SYNC-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Schematic ↔ PCB component desynchronization: sch_only=['JX1', 'R1', 'R2', 'R3', 'U1', 'U2'], pcb_only=[]."
-          },
-          {
-            "gate_id": "G3-ELEC-MECH",
-            "rule_id": "MECH-01",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Z-axis stackup 'Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)' fails tolerance closure: Z_gap_max (11.30 mm) > H_free - 0.50 mm (9.50 mm) [OPEN-CIRCUIT RISK]."
-          },
-          {
-            "gate_id": "G4-CAM-DFM",
-            "rule_id": "CAM-03",
-            "severity": "P0",
-            "designator": "U2",
-            "net": "GND",
-            "message": "Large thermal EP on U2.17 (3.00x3.00 mm, area=9.00 mm²) lacks segmented layerId=7/8 paste windows."
-          },
-          {
-            "gate_id": "G4-CAM-DFM",
-            "rule_id": "CAM-08",
-            "severity": "P0",
-            "designator": null,
-            "net": null,
-            "message": "Asymmetric structural LAYER_PHYS pair [1] (8.283 mil) vs [5] (5.000 mil) — risks reflow board warpage."
-          }
-        ],
-        "remaining_p0_rules": [
-          "CAM-03",
-          "CAM-08",
-          "DOC-01",
-          "DOC-02",
-          "DOC-03",
-          "MECH-01",
-          "SCH-NET-01",
-          "SCH-SYNC-01"
-        ],
-        "stage3_summary": {
-          "verdict": "FAIL（G3-ELEC-MECH 硬阻断）",
-          "z_axis": [
-            {
-              "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
-              "ok": false,
-              "z_gap_nom_mm": 11.0,
-              "z_gap_min_mm": 10.7,
-              "z_gap_max_mm": 11.3,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": -1.3,
-              "max_compression_mm": -0.7
-            }
-          ],
-          "z_axis_conclusion": "MECH-01 P0：H=8.50mm 排母(±0.15) + 2.5mm 公针塑高 + 10mm 自由顶针使 Z_gap 标称 11.0mm [10.7, 11.3]，超出 open_limit 9.5mm（H_free - 0.50mm）；压缩量 -1.3~-0.7mm 为负值，顶针完全未压缩接触，构成 Z 轴悬空开路（crush_limit 7.9mm 未触发，纯开路问题）。",
-          "signoff_items_checked": 0,
-          "signoff_unresolved": 0,
-          "signoff_details": "stage3-signoff.json 无 signoff_items（仅含错误的 z_axis_stacks 参数），电气签核项为 0；LLM 深审 SKIPPED。",
-          "other_non_whitelist_blocks": "其余 7 个非白名单 P0：DOC-01（SGM62112.pdf 为 172B 403 HTML 假 PDF）、DOC-02（U2 SGM62112 无有效本地手册）、DOC-03（pre_fab 冻结项 PF-02 Z 轴叠高核验仍 OPEN）、SCH-NET-01（$2N101 未命名自动网名）、SCH-SYNC-01（原理图 JX1,R1,R2,R3,U1,U2 共 6 个位号未同步 PCB）、CAM-03（U2.17 3x3mm GND 散热 EP 无钢网分窗）、CAM-08（结构介质层 8.283 mil vs 5.000 mil 不对称）。另保留 OBS-RT-33 deviation 1 项（0.339mm 同网开尔文焊盘几何）。",
-          "conclusion": "副本修复严格限定在白名单内，对 403 假手册、Z 轴悬空断路等 8 个非白名单 P0 诚实维持 RELEASE_BLOCKED（release_allowed=false），未伪清零，也未把离线未冷重开的副本伪标为 RELEASE_ALLOWED。"
-        },
-        "manual_fix_steps": [
-          "【DOC-01 / DOC-02 假手册】从圣邦微(SGMICRO)官网或立创商城 C512345 下载真正的 SGM62112 原厂数据手册，替换 datasheets/SGM62112.pdf（当前为 172 字节 403 HTML，sha256=5baf69eb...，缺 %PDF- 魔数）；校验文件头为 %PDF- 并按 datasheets-manifest.json 更新其 SHA-256 与字节大小，重跑 Stage 1 check-docs 直至 DOC-01/DOC-02 消除。",
-          "【MECH-01 Z 轴悬空断路 + DOC-03 PF-02 未冻结】H=8.50mm 排母 + 2.5mm 塑高 + 10mm 顶针产生 Z_gap 标称 11.0mm [10.7, 11.3]（压缩量 -1.3~-0.7mm，超出 9.5mm 断路上限）。二选一：a) 改用 H=5.7mm 排母（Z_gap 标称 8.2mm [7.9, 8.5]，压缩量 1.5~2.1mm）；b) 更换自由高度与工作行程匹配的长顶针（例如自由高约 13~14mm、压底行程保证 Z_gap_min=10.7mm 处仍留有正压缩量且最大压缩不超工作行程），重算确认压缩量恒正且不超压。硬件改型后更新 stage3-signoff.json 的 Z 轴参数并将 fabgate-checklist.json 中 PF-02 置为 VERIFIED（附实测/3D 证据）。",
-          "【SCH-NET-01 $2N101 自动网名】在原理图 sheet1.esch2 中给导线记录 w_unnamed 添加明确的功能网络标签（按电路含义命名，禁止 $1N/$2N 自动名），消除 SCH-NET-01。",
-          "【SCH-SYNC-01 原理图与 PCB 失步】副本中 PCB 缺少 JX1、R1、R2、R3、U1、U2 共 6 个位号（sch_only=6, pcb_only=[]）。在嘉立创EDA专业版中执行设计更新/导入变更到 PCB，把 6 个封装及网络同步到 board.epcb2，确认 SCH-PCB 位号差异为 0。",
-          "【CAM-03 U2.17 散热焊盘无分窗钢网】PCB 中 U2 的 3.00x3.00mm（9.00mm²）GND 散热 EP（pad_u2_ep）未做钢网分割，易形成热沉/焊料不足或桥连。将顶面钢网（layerId=7）改为 4~9 宫格分窗（单窗约 0.8~1.2mm、间隙 0.2~0.25mm，总开窗面积约为焊盘面积 50%~75%）。",
-          "【CAM-08 结构介质层不对称】board.epcb2 叠层 LAYER_PHYS 中对称介质层厚度 8.283 mil vs 5.000 mil 不一致，回流有翘曲风险。在叠层管理器中调整芯板/半固化片厚度使上下对称介质一致，并核对目标总板厚。",
-          "【修复后闭环复验】从修复后的独立副本重新导出 Gerber/钻孔/原生 CPL（不可复用修复前 gerber 目录，避免旧钢网误报），重跑 python -m lceda_fabgate audit <fixed_copy> ... --no-probe 确认 P0=0、仅保留已评审 deviation OBS-RT-33；正式放行前再运行无头 lceda-pro 冷重开执行原生 ERC、重铺铜、飞线=0 与严格 DRC 检查。"
-        ],
-        "report_json_path": "<scratch>/multi_vendor_bench/moonshot/case3_demo/fabgate-report.json"
+      "final": {
+        "commit": "453c00d",
+        "git_dirty": false,
+        "porcelain": ""
       }
     },
-    "overall_pass": true,
-    "overall_notes": "全部命令真实执行并核验落盘文件。CLI 原生口径：(1) audit --out 是输出目录，内部生成 fabgate-report.json/.md；(2) CPL 的 106/5 行指纯贴片数据行（含表头 107/6 物理行），Case 3 白名单消除以官方测试 fixed_p0_delta>=9 计（实测消除 12 个 P0、8 条原子动作）。全程 git status --porcelain 为空。"
+    "cases": {
+      "case1": {
+        "case_id": "case1_xiao_baseboard_v14_1",
+        "command": "python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project --datasheets cases/case1_xiao_baseboard_v14_1/datasheets --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe",
+        "exit_code": 1,
+        "elapsed_sec": 0.7,
+        "json_valid": true,
+        "fabgate_version": "0.5.0",
+        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "release_allowed": false,
+        "total_p0_findings": 0,
+        "total_observations": 6,
+        "total_deviations": 1,
+        "deviations": [
+          {
+            "gate_id": "G4-CAM-DFM",
+            "rule_id": "OBS-RT-33"
+          }
+        ],
+        "gate_statuses": {
+          "G1-DATASHEET": "PASS",
+          "G2-SCHEMATIC": "PASS",
+          "G3-ELEC-MECH": "PASS",
+          "G4-CAM-DFM": "PASS",
+          "G4-SMT-CPL": "PASS"
+        },
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+        ],
+        "checks": {
+          "release_verdict": true,
+          "total_p0_findings": true,
+          "total_deviations": true,
+          "json_valid": true
+        },
+        "pass": true,
+        "conclusion": "实测 release_verdict=OFFLINE_CLEAN_UNVERIFIED、total_p0_findings=0、total_deviations=1（已登记偏差合规单列），5 个硬门禁全 PASS；因 --no-probe 离线未做无头冷重开 ERC/DRC，按零信任规则不冒充 RELEASE_ALLOWED，退出码 1 对应 release_allowed=false。结果完全符合预期。",
+        "raw_stdout_file": "<scratch>/multi_vendor_bench_v05/moonshot/case1.stdout.json"
+      },
+      "case2": {
+        "case_id": "case2_pwm_fan_v5_autofix",
+        "command": "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out <scratch>/multi_vendor_bench_v05/moonshot/c2 --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --firmware cases/case2_pwm_fan_v5_autofix/firmware.yaml --allow-pcb-auto-nets --no-probe",
+        "exit_code": 1,
+        "elapsed_sec": 1.86,
+        "json_valid": true,
+        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "release_allowed": false,
+        "total_p0_findings": 0,
+        "total_observations": 42,
+        "total_deviations": 0,
+        "g3b_firmware": "PASS",
+        "G3B-FIRMWARE": "PASS",
+        "cpl_file": "<scratch>/multi_vendor_bench_v05/moonshot/c2/CPL_SMT_ONLY.csv",
+        "cpl_data_rows": 106,
+        "cpl_encoding": "UTF-8 with BOM (utf-8-sig)",
+        "before_p0_count": 27,
+        "after_p0_count": 0,
+        "fixed_p0_delta": 27,
+        "cold_reopen_verified": false,
+        "gate_statuses": {
+          "G1-DATASHEET": "PASS",
+          "G2-SCHEMATIC": "PASS",
+          "G3-ELEC-MECH": "PASS",
+          "G3B-FIRMWARE": "PASS",
+          "G4-CAM-DFM": "PASS",
+          "G4-SMT-CPL": "PASS"
+        },
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+        ],
+        "checks": {
+          "release_verdict": true,
+          "total_p0_findings": true,
+          "G3B_FIRMWARE": true,
+          "cpl_data_rows": true,
+          "json_valid": true
+        },
+        "pass": true,
+        "conclusion": "独立副本修复后 release_verdict=OFFLINE_CLEAN_UNVERIFIED、total_p0_findings=0（P0 由 27 降至 0，fixed_p0_delta=27），G3B-FIRMWARE=PASS，6 个硬门禁全 PASS；生成 CPL_SMT_ONLY.csv 经实测含 106 条数据行（UTF-8 BOM）。修复仅作用于 moonshot/c2 独立副本，离线未冷重开故诚实裁决 OFFLINE_CLEAN_UNVERIFIED，退出码 1 对应 release_allowed=false。结果完全符合预期。",
+        "raw_stdout_file": "<scratch>/multi_vendor_bench_v05/moonshot/case2.stdout.json"
+      },
+      "case3": {
+        "case_id": "case3_defect_injection",
+        "command": "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out <scratch>/multi_vendor_bench_v05/moonshot/c3 --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --firmware cases/case3_defect_injection/firmware_bad.yaml --deviations cases/case3_defect_injection/deviations.json --no-probe",
+        "exit_code": 1,
+        "elapsed_sec": 0.12,
+        "json_valid": true,
+        "release_verdict": "RELEASE_BLOCKED",
+        "release_allowed": false,
+        "total_p0_findings": 12,
+        "total_deviations": 1,
+        "before_p0_count": 24,
+        "after_p0_count": 12,
+        "fixed_p0_delta": 12,
+        "cpl_file": "<scratch>/multi_vendor_bench_v05/moonshot/c3/CPL_SMT_ONLY.csv",
+        "cpl_data_rows": 5,
+        "cpl_encoding": "UTF-8 with BOM (utf-8-sig)",
+        "required_blocking_rules": [
+          "DOC-01",
+          "MECH-01",
+          "FW-USB-PIN-01",
+          "FW-I2C-ADDR-01",
+          "FW-PIN-01"
+        ],
+        "present_required_rules": [
+          "DOC-01",
+          "MECH-01",
+          "FW-USB-PIN-01",
+          "FW-I2C-ADDR-01",
+          "FW-PIN-01"
+        ],
+        "residual_p0_rule_ids": [
+          "DOC-01",
+          "DOC-02",
+          "DOC-03",
+          "SCH-NET-01",
+          "SCH-SYNC-01",
+          "MECH-01",
+          "FW-USB-PIN-01",
+          "FW-PIN-01",
+          "FW-I2C-ADDR-01",
+          "CAM-03",
+          "CAM-08"
+        ],
+        "gate_statuses": {
+          "G1-DATASHEET": "FAIL",
+          "G2-SCHEMATIC": "FAIL",
+          "G3-ELEC-MECH": "FAIL",
+          "G3B-FIRMWARE": "FAIL",
+          "G4-CAM-DFM": "FAIL",
+          "G4-SMT-CPL": "PASS"
+        },
+        "checks": {
+          "fixed_p0_delta": true,
+          "cpl_data_rows": true,
+          "release_verdict": true,
+          "required_blocking_rules": true,
+          "json_valid": true
+        },
+        "pass": true,
+        "conclusion": "fixed_p0_delta=12（P0 由 24 修复降至 12），生成 CPL_SMT_ONLY.csv 含 5 条数据行；剩余 12 项 P0 包含 DOC-01、MECH-01、FW-USB-PIN-01、FW-I2C-ADDR-01、FW-PIN-01 全部 5 项指定不可自动修复缺陷（另含 DOC-02/03、SCH-NET-01、SCH-SYNC-01、CAM-03/08），引擎未虚报清零，诚实保持 release_verdict=RELEASE_BLOCKED（exit_code=1）。结果完全符合预期。",
+        "raw_stdout_file": "<scratch>/multi_vendor_bench_v05/moonshot/case3.stdout.json"
+      }
+    },
+    "review_conclusion": {
+      "overall": "PASS",
+      "summary": "LCEDA-FabGate v0.5.0 在 commit 453c00d 上三案例 CLI JSON 契约、离线裁决降级（OFFLINE_CLEAN_UNVERIFIED）、副本自动修复计数、纯 SMT CPL 行数（106 / 5）以及缺陷注入残余 P0 熔断（RELEASE_BLOCKED）行为全部与预期一致；仓库全程只读，git_dirty=false，commit 保持 453c00d。",
+      "exit_code_note": "三条命令退出码均为 1，原因是未执行无头冷重开/存在阻断 P0 时 release_allowed=false，CLI 按 fail-closed 返回非零退出码，属于设计内行为而非命令崩溃（stdout 均为合法完整 JSON，stderr 为空）。"
+    }
   }
 }

@@ -1,4 +1,4 @@
-# Keep EasyEDA Pro WAL streams and manifests strictly Unix LF across all OSes
+# Keep EasyEDA Pro WAL streams and Gerber/Excellon text files strictly Unix LF across all OSes
 *.esch2 text eol=lf
 *.epcb2 text eol=lf
 *.epan2 text eol=lf
@@ -8,7 +8,32 @@
 *.DRL   text eol=lf
 *.gtp   text eol=lf
 *.GTP   text eol=lf
+*.gbp   text eol=lf
+*.GBP   text eol=lf
 *.gts   text eol=lf
 *.GTS   text eol=lf
+*.gbs   text eol=lf
+*.GBS   text eol=lf
+*.gto   text eol=lf
+*.GTO   text eol=lf
+*.gbo   text eol=lf
+*.GBO   text eol=lf
+*.gtl   text eol=lf
+*.GTL   text eol=lf
+*.gbl   text eol=lf
+*.GBL   text eol=lf
 *.gko   text eol=lf
 *.GKO   text eol=lf
+
+# Protect binary datasheets, archives, spreadsheets, UTF-16 CPLs, and images from CRLF corruption on Windows checkout
+*.pdf   binary
+*.PDF   binary
+*.zip   binary
+*.ZIP   binary
+*.epro2 binary
+*.xlsx  binary
+*.png   binary
+*.PNG   binary
+*.jpg   binary
+*.mp4   binary
+cases/**/*.csv binary

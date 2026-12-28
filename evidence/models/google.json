@@ -3,131 +3,173 @@
   "vendor_display": "Google",
   "model": "antigravity-acp/gemini-helium (Gemini Helium)",
   "host": "DSH (DeepSeek Harness) + Google Antigravity",
-  "fabgate_version": "0.4.0",
-  "frozen_git_commit": "23899ae",
+  "fabgate_version": "0.5.0",
+  "frozen_git_commit": "453c00d",
   "git_dirty": false,
-  "session_id": "session-f35262b1-a19a-409e-8083-dd0cae6ffd40",
-  "run_id": "hrun-my7d466i-fcb34a / hrun-my7dkxk5-782b51",
-  "started_at_utc": "2026-12-28T14:18:22Z",
-  "ended_at_utc": "2026-12-28T14:32:31Z",
-  "raw_agent_result_sha256": "a3e84079ca006c2f67efe24f9bc89c8c45eef06bc574ab722d690fcb1c6c578a",
+  "session_id": "session-9992ecb3-788b-4e3e-8898-99480580e089",
+  "run_id": "hrun-my7g7gvz-a8a1d7",
+  "started_at_utc": "2026-12-28T15:44:55Z",
+  "ended_at_utc": "2026-12-28T15:48:28Z",
+  "raw_agent_result_sha256": "e68cfeda2e0316ba773e2ffa9f1f2fd02bf2f7607670dbcf9f4185446f24bd31",
   "overall_pass": true,
   "reproducible_commands": [
     "python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project --datasheets cases/case1_xiao_baseboard_v14_1/datasheets --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe",
-    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --allow-pcb-auto-nets --no-probe",
-    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --deviations cases/case3_defect_injection/deviations.json --no-probe"
+    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --firmware cases/case2_pwm_fan_v5_autofix/firmware.yaml --allow-pcb-auto-nets --no-probe",
+    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --firmware cases/case3_defect_injection/firmware_bad.yaml --deviations cases/case3_defect_injection/deviations.json --no-probe"
   ],
   "agent_verified_payload": {
     "vendor": "google",
-    "model": "antigravity-acp/gemini-helium",
-    "host": "DSH (DeepSeek Harness)",
-    "git_commit": "23899ae",
+    "model_host": "DSH / Antigravity (gemini-helium)",
+    "fabgate_version": "0.5.0",
+    "python_version": "Python 3.13.13",
+    "git_commit": "453c00d",
     "git_dirty": false,
+    "repo_path": "<repo_root>",
+    "output_dir": "<scratch>/multi_vendor_bench_v05/google",
+    "overall_pass": true,
+    "exit_code_note": "All three CLI commands exited with code 1 with empty stderr because fail-closed gating returns non-zero whenever release_allowed is False (OFFLINE_CLEAN_UNVERIFIED or RELEASE_BLOCKED).",
     "cases": {
-      "case1_baseboard_v14_1": {
-        "verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "p0_count": 0,
-        "deviation_count": 1,
-        "deviations": [
+      "case1_xiao_baseboard_v14_1": {
+        "mode": "audit",
+        "cli_exit_code": 1,
+        "pass": true,
+        "project_name": "XIAO 通用扩展底板 v14",
+        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "release_allowed": false,
+        "total_p0_findings": 0,
+        "total_deviations": 1,
+        "total_observations": 6,
+        "deviation_ids": [
           "OBS-RT-33"
         ],
-        "stage3_summary": {
-          "status": "PASS",
-          "blocking_failure_count": 0,
-          "finding_rule_ids": [],
-          "z_axis_results": [
-            {
-              "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "signoff_items_checked": 2,
-          "signoff_unresolved": 0,
-          "llm_review_status": "SKIPPED"
+        "gates": {
+          "G1-DATASHEET": "PASS",
+          "G2-SCHEMATIC": "PASS",
+          "G3-ELEC-MECH": "PASS",
+          "G4-CAM-DFM": "PASS",
+          "G4-SMT-CPL": "PASS"
         },
-        "pass": true
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+        ],
+        "conclusion": "PASS: Offline audit returned OFFLINE_CLEAN_UNVERIFIED with 0 P0 findings, 1 declared deviation (OBS-RT-33), 6 observations, and all 5 gates PASS."
       },
-      "case2_pwm_fan_defects": {
-        "audit_verdict": "RELEASE_BLOCKED",
-        "audit_p0_count": 64,
-        "autofix_verdict": "OFFLINE_CLEAN_UNVERIFIED",
-        "autofix_actions_count": 5,
-        "autofix_before_p0": 27,
-        "autofix_after_p0": 0,
-        "cpl_smt_only_rows": 106,
-        "stage3_summary": {
-          "status": "PASS",
-          "blocking_failure_count": 0,
-          "finding_rule_ids": [],
-          "z_axis_results": [
-            {
-              "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
-              "ok": true,
-              "z_gap_nom_mm": 8.2,
-              "z_gap_min_mm": 7.9,
-              "z_gap_max_mm": 8.5,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": 1.5,
-              "max_compression_mm": 2.1
-            }
-          ],
-          "signoff_items_checked": 1,
-          "signoff_unresolved": 0,
-          "llm_review_status": "SKIPPED"
+      "case2_pwm_fan_v5_autofix": {
+        "mode": "autofix",
+        "cli_exit_code": 1,
+        "pass": true,
+        "project_name": "XIAO ESP32-S3 PWM Fan Controller",
+        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "release_allowed": false,
+        "before_p0_count": 27,
+        "after_p0_count": 0,
+        "fixed_p0_delta": 27,
+        "total_p0_findings": 0,
+        "total_deviations": 0,
+        "total_observations": 42,
+        "cold_reopen_verified": false,
+        "autofix_actions": [
+          "FIX-BOM-VALUE",
+          "FIX-POUR-RULE",
+          "FIX-POUR-CONNECT",
+          "FIX-SILK-MIRROR",
+          "FIX-SMT-CPL"
+        ],
+        "cpl_smt_only_csv": "<scratch>/multi_vendor_bench_v05/google/c2/CPL_SMT_ONLY.csv",
+        "cpl_data_rows": 106,
+        "cpl_columns": 18,
+        "generated_files": [
+          "<scratch>/multi_vendor_bench_v05/google/c2/CPL_SMT_ONLY.csv",
+          "<scratch>/multi_vendor_bench_v05/google/c2/CPL_SMT_ONLY.xlsx"
+        ],
+        "gates": {
+          "G1-DATASHEET": "PASS",
+          "G2-SCHEMATIC": "PASS",
+          "G3-ELEC-MECH": "PASS",
+          "G3B-FIRMWARE": "PASS",
+          "G4-CAM-DFM": "PASS",
+          "G4-SMT-CPL": "PASS"
         },
-        "pass": true
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+        ],
+        "conclusion": "PASS: Isolated-copy autofix cleared 27->0 P0 findings (delta=27), reached OFFLINE_CLEAN_UNVERIFIED with G3B-FIRMWARE=PASS and all 6 gates PASS, and generated 106-row CPL_SMT_ONLY.csv."
       },
-      "case3_anomaly_injection": {
-        "autofix_verdict": "RELEASE_BLOCKED",
-        "autofix_actions_count": 8,
-        "autofix_before_p0": 20,
-        "autofix_after_p0": 8,
-        "cpl_smt_only_rows": 5,
-        "remaining_rule_ids": [
-          "CAM-03",
-          "CAM-08",
+      "case3_defect_injection": {
+        "mode": "autofix",
+        "cli_exit_code": 1,
+        "pass": true,
+        "project_name": "project",
+        "release_verdict": "RELEASE_BLOCKED",
+        "release_allowed": false,
+        "before_p0_count": 24,
+        "after_p0_count": 12,
+        "fixed_p0_delta": 12,
+        "total_p0_findings": 12,
+        "total_deviations": 1,
+        "total_observations": 2,
+        "cold_reopen_verified": false,
+        "autofix_actions": [
+          "FIX-BOM-VALUE",
+          "FIX-PASTE-SENTINEL",
+          "FIX-PASTE-SENTINEL",
+          "FIX-ZOMBIE-PAD",
+          "FIX-POUR-CONNECT",
+          "FIX-POUR-CONNECT",
+          "FIX-SILK-MIRROR",
+          "FIX-SMT-CPL"
+        ],
+        "residual_p0_rule_ids": [
           "DOC-01",
           "DOC-02",
           "DOC-03",
-          "MECH-01",
           "SCH-NET-01",
-          "SCH-SYNC-01"
+          "SCH-SYNC-01",
+          "MECH-01",
+          "FW-USB-PIN-01",
+          "FW-PIN-01",
+          "FW-PIN-01",
+          "FW-I2C-ADDR-01",
+          "CAM-03",
+          "CAM-08"
         ],
-        "stage3_summary": {
-          "status": "FAIL",
-          "blocking_failure_count": 1,
-          "finding_rule_ids": [
-            "MECH-01"
-          ],
-          "z_axis_results": [
-            {
-              "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
-              "ok": false,
-              "z_gap_nom_mm": 11.0,
-              "z_gap_min_mm": 10.7,
-              "z_gap_max_mm": 11.3,
-              "crush_limit_mm": 7.9,
-              "open_limit_mm": 9.5,
-              "min_compression_mm": -1.3,
-              "max_compression_mm": -0.7
-            }
-          ],
-          "signoff_items_checked": 0,
-          "signoff_unresolved": 0,
-          "llm_review_status": "SKIPPED"
+        "required_blocker_ids": [
+          "DOC-01",
+          "MECH-01",
+          "FW-USB-PIN-01",
+          "FW-I2C-ADDR-01",
+          "FW-PIN-01"
+        ],
+        "missing_required_blocker_ids": [],
+        "cpl_smt_only_csv": "<scratch>/multi_vendor_bench_v05/google/c3/CPL_SMT_ONLY.csv",
+        "cpl_data_rows": 5,
+        "cpl_columns": 7,
+        "generated_files": [
+          "<scratch>/multi_vendor_bench_v05/google/c3/CPL_SMT_ONLY.csv",
+          "<scratch>/multi_vendor_bench_v05/google/c3/CPL_SMT_ONLY.xlsx"
+        ],
+        "gates": {
+          "G1-DATASHEET": "FAIL",
+          "G2-SCHEMATIC": "FAIL",
+          "G3-ELEC-MECH": "FAIL",
+          "G3B-FIRMWARE": "FAIL",
+          "G4-CAM-DFM": "FAIL",
+          "G4-SMT-CPL": "PASS"
         },
-        "pass": true,
-        "fixed_p0_delta": 12
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit.",
+          "Pre-fix Gerber directory was intentionally excluded after autofix; re-export Gerber from the fixed copy to close CAM-02/CAM-05."
+        ],
+        "conclusion": "PASS: Autofix reduced P0 findings 24->12 (fixed_p0_delta=12), generated 5-row CPL_SMT_ONLY.csv, and honestly stayed RELEASE_BLOCKED with all required blockers (DOC-01, MECH-01, FW-USB-PIN-01, FW-I2C-ADDR-01, FW-PIN-01) preserved."
       }
-    },
-    "overall_pass": true
+    }
   }
 }
