@@ -1,0 +1,6 @@
+%PDF-1.4
+% Minimal valid PDF header fixture for Case 3 unit/integration verification
+1 0 obj
+<< /Type /Catalog >>
+endobj
+%%EOF

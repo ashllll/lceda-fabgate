@@ -1,0 +1,9 @@
+Designator,Mid X,Mid Y,Layer,Rotation,Footprint,Comment
+U1,15.0mm,12.0mm,Top,0,SOT-23-6,TPS54202DDCR
+U2,30.0mm,20.0mm,Top,0,QFN-16,SGM62112
+R1,18.0mm,14.0mm,Top,90,R0603,10k
+R2,20.0mm,14.0mm,Top,90,R0603,10k 1%
+R3,22.0mm,14.0mm,Top,90,R0603,10k
+PG1,10.0mm,10.0mm,Top,0,POGO-TH-1.5MM,YZ160415119P-01
+JX1,5.0mm,25.0mm,Top,0,HDR-TH-2.54MM-H5.7,H5.7_200C_1x7P
+C99,20.0mm,10.0mm,Top,0,C0603,100pF DNP

@@ -5,26 +5,141 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
 
 from . import __version__
+from .benchmark import BenchmarkCaseSpec, run_vendor_benchmark, write_vendor_evidence
+from .cam_dfm_gate import run_cam_dfm_gate
+from .cli_runner import EdaCliRunner
+from .datasheet_gate import run_datasheet_gate
 from .eda_detector import detect_eda_client, probe_doctor
+from .elec_mech_gate import run_elec_mech_gate
+from .llm_reviewer import VENDOR_PRESETS, LlmConfig, run_llm_stage3_review
+from .pipeline import load_deviations_file, run_audit, run_autofix_pipeline
+from .reporting import render_markdown_report, write_reports
+from .sch_gate import run_schematic_gate
+from .smt_filter import filter_cpl_to_smt_only
+from .wal_parser import SUPPORTED_DOC_SUFFIXES, load_project, resolve_eprj3_root
 
 
-def _print_json(payload: dict) -> None:
+def _print_json(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _build_llm_config(args: argparse.Namespace) -> LlmConfig | None:
+    vendor = getattr(args, "vendor", None)
+    if not vendor:
+        return None
+    return LlmConfig(
+        vendor=vendor,
+        model=getattr(args, "model", None),
+        protocol=getattr(args, "protocol", None),
+        base_url=getattr(args, "base_url", None),
+        api_key=getattr(args, "api_key", None),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lceda-fabgate",
-        description="Zero-trust pre-fab review & manufacturing gate for EasyEDA Pro / JLCEDA Pro",
+        description="Zero-trust pre-fab review, safe copy auto-fix & manufacturing gate for EasyEDA Pro / JLCEDA Pro",
     )
     parser.add_argument("--version", action="version", version=f"lceda-fabgate {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True)
+
+    # Stage 0: CLI detect & doctor
     sub.add_parser("detect", help="Detect installed lceda-pro / easyeda-pro desktop CLI")
     sub.add_parser("doctor", help="Probe running EDA bridge status and run mode")
+
+    # Stage 2A: WAL inspect
+    p_inspect = sub.add_parser("inspect", help="Fold WAL records (.eprj3/.epro2/.esch2/.epcb2) and print counts")
+    p_inspect.add_argument("project", help="Path to .eprj3 manifest/folder, .epro2 archive, or .esch2/.epcb2 file")
+    p_inspect.add_argument("--format-validate", action="store_true", help="Also run official `lceda-pro format validate --lenient`")
+
+    # Stage 1: Datasheet magic-byte & pre_fab/post_fab gate
+    p_docs = sub.add_parser("check-docs", help="Validate local %%PDF- datasheets & pre_fab/post_fab freeze checklist")
+    p_docs.add_argument("project", help="Path to EasyEDA Pro project or source file")
+    p_docs.add_argument("--datasheets", help="Directory containing local PDF datasheets")
+    p_docs.add_argument("--manifest", help="Optional datasheets-manifest.json path")
+    p_docs.add_argument("--checklist", help="Optional JSON checklist splitting pre_fab vs post_fab items")
+    p_docs.add_argument("--coverage-mode", choices=["key", "all_bom"], default="key")
+
+    # Stage 2B: Schematic gate
+    p_sch = sub.add_parser("check-sch", help="Run schematic hygiene ($xN*, SCH-LB-11 BOM split, collisions)")
+    p_sch.add_argument("project", help="Path to EasyEDA Pro project or .esch2 file")
+    p_sch.add_argument("--format-validate", action="store_true", help="Invoke official `lceda-pro format validate --lenient`")
+
+    # Stage 3: Electrical & mechanical zero-trust gate (+ optional multi-vendor LLM)
+    p_s3 = sub.add_parser("check-elec-mech", help="Run Stage 3 electrical/mechanical pitfall & Z-axis stackup gate")
+    p_s3.add_argument("project", help="Path to EasyEDA Pro project")
+    p_s3.add_argument("--stage3-config", help="Optional stage3-signoff.json with Z-axis specs and sign-off items")
+    p_s3.add_argument("--vendor", help=f"Optional LLM vendor preset ({', '.join(sorted(VENDOR_PRESETS))})")
+    p_s3.add_argument("--model", help="Optional LLM model ID override")
+    p_s3.add_argument("--base-url", help="Optional custom LLM API endpoint URL")
+    p_s3.add_argument("--protocol", choices=["openai_compat", "anthropic", "gemini", "ollama"])
+    p_s3.add_argument("--api-key", help="Optional API key (defaults to vendor env var)")
+
+    # Stage 4A: CAM DFM gate
+    p_cam = sub.add_parser("check-cam", help="Run CAM strict DFM & 4.1.140 engine audit")
+    p_cam.add_argument("target", help="Path to EasyEDA Pro project/PCB file OR Gerber directory")
+    p_cam.add_argument("--gerber-dir", help="Optional Gerber/Excellon directory when target is a project")
+    p_cam.add_argument("--deviations", help="Optional JSON file of documented physical deviations")
+
+    # Stage 4B: Pure-SMT CPL filter
+    p_cpl = sub.add_parser("filter-cpl", help="Audit raw CPL and output pure-SMT CPL_SMT_ONLY.csv")
+    p_cpl.add_argument("cpl", help="Path to raw Pick-and-Place / CPL CSV")
+    p_cpl.add_argument("--project", help="Optional project path for authoritative EDA component metadata")
+    p_cpl.add_argument("--out", help="Output path for purified CPL_SMT_ONLY.csv")
+
+    # Full read-only audit (Stage 0-4)
+    p_audit = sub.add_parser("audit", help="Run full read-only Stage 0–4 (+ optional Stage 3 LLM & Stage 5 CLI) audit")
+    p_audit.add_argument("project", help="Path to EasyEDA Pro project or source file")
+    p_audit.add_argument("--datasheets", help="Local PDF datasheets directory")
+    p_audit.add_argument("--manifest", help="Optional datasheets-manifest.json path")
+    p_audit.add_argument("--checklist", help="Optional pre_fab/post_fab checklist JSON")
+    p_audit.add_argument("--stage3-config", help="Optional stage3-signoff.json")
+    p_audit.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory")
+    p_audit.add_argument("--cpl", help="Optional raw CPL CSV")
+    p_audit.add_argument("--deviations", help="Optional deviations JSON")
+    p_audit.add_argument("--vendor", help="Optional LLM vendor for Stage 3 hybrid review")
+    p_audit.add_argument("--model", help="Optional LLM model override")
+    p_audit.add_argument("--base-url", help="Optional custom LLM API endpoint")
+    p_audit.add_argument("--protocol", choices=["openai_compat", "anthropic", "gemini", "ollama"])
+    p_audit.add_argument("--api-key", help="Optional LLM API key")
+    p_audit.add_argument("--out", help="Directory to write fabgate-report.json and fabgate-report.md")
+    p_audit.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout instead of JSON")
+    p_audit.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
+    p_audit.add_argument("--format-validate", action="store_true", help="Run official `lceda-pro format validate --lenient`")
+    p_audit.add_argument("--cold-reopen", action="store_true", help="Run fail-closed headless cold-reopen ERC/DRC via CLI")
+
+    # Full isolated-copy autofix + re-audit (Stage 0-5)
+    p_fix = sub.add_parser("autofix", help="Clone to isolated copy, apply whitelist fixes, and re-audit")
+    p_fix.add_argument("project", help="Path to source EasyEDA Pro project or file (never modified)")
+    p_fix.add_argument("--out", required=True, help="Independent output directory for isolated copy & reports")
+    p_fix.add_argument("--datasheets", help="Local PDF datasheets directory")
+    p_fix.add_argument("--manifest", help="Optional datasheets-manifest.json path")
+    p_fix.add_argument("--checklist", help="Optional pre_fab/post_fab checklist JSON")
+    p_fix.add_argument("--stage3-config", help="Optional stage3-signoff.json")
+    p_fix.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory")
+    p_fix.add_argument("--cpl", help="Optional raw CPL CSV to purify into CPL_SMT_ONLY.csv")
+    p_fix.add_argument("--deviations", help="Optional deviations JSON")
+    p_fix.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout")
+    p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
+    p_fix.add_argument("--format-validate", action="store_true", help="Run official `lceda-pro format validate --lenient`")
+    p_fix.add_argument("--cold-reopen", action="store_true", help="Verify fixed copy via headless cold-reopen ERC/DRC")
+
+    # Multi-vendor compatibility benchmark runner
+    p_bench = sub.add_parser("benchmark", help="Run standardized multi-vendor benchmark suite and emit evidence")
+    p_bench.add_argument("--vendor", required=True, help=f"Vendor key ({', '.join(sorted(VENDOR_PRESETS))})")
+    p_bench.add_argument("--model", help="Exact model name/version override")
+    p_bench.add_argument("--base-url", help="Custom API base URL")
+    p_bench.add_argument("--protocol", choices=["openai_compat", "anthropic", "gemini", "ollama"])
+    p_bench.add_argument("--api-key", help="API key override (defaults to env var)")
+    p_bench.add_argument("--suite", required=True, help="Path to benchmark-suite.json defining test cases")
+    p_bench.add_argument("--evidence-dir", default="evidence/models", help="Directory for vendor evidence output")
+
     return parser
 
 
@@ -42,6 +157,168 @@ def main(argv: Sequence[str] | None = None) -> int:
         doc = probe_doctor(client)
         _print_json({"client": client.to_dict(), "doctor": doc.to_dict()})
         return 0 if doc.ok else 1
+
+    if args.command == "inspect":
+        snap = load_project(args.project)
+        payload: dict[str, Any] = {
+            "project_name": snap.project_name,
+            "root_path": snap.root_path,
+            "manifest_path": snap.manifest_path,
+            "input_sha256": snap.input_sha256,
+            "summary": snap.summary,
+            "documents": [
+                {
+                    "source_file": d.source_file,
+                    "doc_kind": d.doc_kind,
+                    "subdoc_count": len(d.subdocs),
+                    "active_main_records": len(d.records),
+                    "max_ticket": d.max_ticket,
+                    "tombstones_dropped": d.tombstones_dropped,
+                    "superseded_records": d.superseded_records,
+                    "malformed_lines": len(d.malformed_lines),
+                }
+                for d in snap.documents
+            ],
+        }
+        if args.format_validate:
+            runner = EdaCliRunner()
+            root, _, _ = resolve_eprj3_root(args.project)
+            files = (
+                [root]
+                if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES
+                else sorted(f for f in root.rglob("*") if f.is_file() and f.suffix.lower() in SUPPORTED_DOC_SUFFIXES)
+            )
+            payload["format_validate"] = [runner.format_validate(f, lenient=True) for f in files] if runner.available else []
+        _print_json(payload)
+        return 0
+
+    if args.command == "check-docs":
+        snap = load_project(args.project)
+        gate = run_datasheet_gate(
+            snap,
+            datasheets_dir=args.datasheets,
+            checklist_path=args.checklist,
+            manifest_path=args.manifest,
+            coverage_mode=args.coverage_mode,
+        )
+        _print_json(gate.to_dict())
+        return 0 if gate.status == "PASS" else 1
+
+    if args.command == "check-sch":
+        snap = load_project(args.project)
+        fv = []
+        if args.format_validate:
+            runner = EdaCliRunner()
+            root, _, _ = resolve_eprj3_root(args.project)
+            if runner.available:
+                files = (
+                    [root]
+                    if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES
+                    else sorted(f for f in root.rglob("*") if f.is_file() and f.suffix.lower() == ".esch2")
+                )
+                fv = [runner.format_validate(f, lenient=True) for f in files]
+        gate = run_schematic_gate(snap, format_validate_results=fv)
+        _print_json(gate.to_dict())
+        return 0 if gate.status == "PASS" else 1
+
+    if args.command == "check-elec-mech":
+        snap = load_project(args.project)
+        llm_cfg = _build_llm_config(args)
+        llm_findings, llm_rec = ([], None)
+        if llm_cfg is not None:
+            llm_findings, llm_rec = run_llm_stage3_review(snap, llm_cfg)
+        gate = run_elec_mech_gate(
+            snap,
+            stage3_config_path=args.stage3_config,
+            llm_findings=llm_findings,
+            llm_record=llm_rec,
+        )
+        _print_json({"gate": gate.to_dict(), "llm_review": llm_rec.to_dict() if llm_rec else None})
+        return 0 if gate.status == "PASS" else 1
+
+    if args.command == "check-cam":
+        target = Path(args.target).resolve()
+        deviations = load_deviations_file(args.deviations)
+        if target.is_dir() and not args.gerber_dir and not any(
+            f.suffix.lower() in SUPPORTED_DOC_SUFFIXES for f in target.rglob("*") if f.is_file()
+        ):
+            gate = run_cam_dfm_gate(snapshot=None, gerber_dir=target, deviations=deviations)
+        else:
+            snap = load_project(target)
+            gate = run_cam_dfm_gate(snapshot=snap, gerber_dir=args.gerber_dir, deviations=deviations)
+        _print_json(gate.to_dict())
+        return 0 if gate.status == "PASS" else 1
+
+    if args.command == "filter-cpl":
+        snap = load_project(args.project) if args.project else None
+        res, gate = filter_cpl_to_smt_only(args.cpl, snapshot=snap, output_csv=args.out)
+        _print_json({"gate": gate.to_dict(), "excluded": [e.designator for e in res.excluded_rows]})
+        return 0 if gate.status == "PASS" else 1
+
+    if args.command == "audit":
+        report = run_audit(
+            args.project,
+            datasheets_dir=args.datasheets,
+            checklist_path=args.checklist,
+            manifest_path=args.manifest,
+            stage3_config_path=args.stage3_config,
+            gerber_dir=args.gerber_dir,
+            cpl_path=args.cpl,
+            deviations_path=args.deviations,
+            llm_config=_build_llm_config(args),
+            probe_eda=not args.no_probe,
+            run_format_validate=args.format_validate,
+            run_cold_reopen=args.cold_reopen,
+        )
+        if args.out:
+            write_reports(report, args.out)
+        if args.markdown:
+            print(render_markdown_report(report))
+        else:
+            _print_json(report.to_dict())
+        return 0 if report.release_allowed else 1
+
+    if args.command == "autofix":
+        before, after = run_autofix_pipeline(
+            args.project,
+            args.out,
+            datasheets_dir=args.datasheets,
+            checklist_path=args.checklist,
+            manifest_path=args.manifest,
+            stage3_config_path=args.stage3_config,
+            gerber_dir=args.gerber_dir,
+            cpl_path=args.cpl,
+            deviations_path=args.deviations,
+            probe_eda=not args.no_probe,
+            run_format_validate=args.format_validate,
+            run_cold_reopen=args.cold_reopen,
+        )
+        json_p, md_p = write_reports(after, args.out, before_report=before)
+        if args.markdown:
+            print(render_markdown_report(after, before_report=before))
+        else:
+            payload = after.to_dict()
+            payload["report_files"] = {
+                "json": str(json_p).replace("\\", "/"),
+                "markdown": str(md_p).replace("\\", "/"),
+            }
+            _print_json(payload)
+        return 0 if after.release_allowed else 1
+
+    if args.command == "benchmark":
+        suite_data = json.loads(Path(args.suite).read_text(encoding="utf-8"))
+        specs = [BenchmarkCaseSpec(**item) for item in suite_data.get("cases", [])]
+        llm_cfg = _build_llm_config(args)
+        assert llm_cfg is not None
+        res = run_vendor_benchmark(llm_cfg, specs)
+        jp, mp = write_vendor_evidence(res, args.evidence_dir)
+        out = res.to_dict()
+        out["evidence_files"] = {
+            "json": str(jp).replace("\\", "/"),
+            "markdown": str(mp).replace("\\", "/"),
+        }
+        _print_json(out)
+        return 0 if res.overall_pass else 1
 
     parser.print_help()
     return 2

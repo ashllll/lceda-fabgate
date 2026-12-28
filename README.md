@@ -21,27 +21,40 @@
 
 ---
 
-## 快速开始（Day 1 可运行骨架）
+## 快速开始（完整端到端骨架）
 
 ### 环境要求
-- Python `>= 3.10`（核心引擎零必选第三方依赖；可选 `shapely` 启用精确多边形 CAM 引擎）
-- 嘉立创 EDA 专业版桌面端 `v4.1.70+`（推荐 `v4.1.140+`，支持 `lceda-pro` / `easyeda-pro` 跨平台自动探测）
+- Python `>= 3.10`（核心引擎零必选第三方依赖；可选 `shapely` 启用扩展几何能力）
+- 嘉立创 EDA 专业版桌面端 `v4.1.70+`（推荐 `v4.1.140+`，支持 `lceda-pro` / `easyeda-pro` 跨平台自动探测；离线模式亦可直接跑通 WAL / 手册 / 原理图 / CAM / SMT / 副本修复全链路）
 
-### 安装与自检（Windows PowerShell）
+### 安装与一键自检（Windows PowerShell）
 
 ```powershell
-# 1. 进入仓库目录并设置 PYTHONPATH（或可编辑安装）
+# 1. 进入仓库目录并可编辑安装
 cd H:\DSH-Projects\lceda-fabgate
 pip install -e .
 
-# 2. 跨平台自动探测本机嘉立创 EDA CLI（兼容 lceda-pro / easyeda-pro）
+# 2. 跨平台自动探测本机嘉立创 EDA CLI（兼容 lceda-pro / easyeda-pro）与运行桥接
 python -m lceda_fabgate detect
-
-# 3. 探测本地 CLI 桥接与运行模式
 python -m lceda_fabgate doctor
 
-# 4. 运行单元测试
-pytest -q
+# 3. 零外部依赖一键跑通随仓 Case 3 全门禁只读审计（Markdown 多口径报告）
+python -m lceda_fabgate audit cases/case3_defect_injection/project `
+  --datasheets cases/case3_defect_injection/datasheets `
+  --checklist cases/case3_defect_injection/fabgate-checklist.json `
+  --gerber-dir cases/case3_defect_injection/gerber `
+  --cpl cases/case3_defect_injection/cpl_raw.csv `
+  --deviations cases/case3_defect_injection/deviations.json `
+  --markdown --no-probe
+
+# 4. 独立副本原地白名单修复 + 前后量化对照（原工程字节级不动）
+python -m lceda_fabgate autofix cases/case3_defect_injection/project `
+  --out .work/case3_demo `
+  --cpl cases/case3_defect_injection/cpl_raw.csv `
+  --no-probe
+
+# 5. 运行全套自动化单元测试
+pytest -v
 ```
 
 ---
@@ -77,12 +90,12 @@ pytest -q
 
 | 编号 | 立项目标 | 当前状态 | 验证方式 |
 |---|---|---|---|
-| `G1` | 跨平台 `lceda-pro` / `easyeda-pro` 探测、桥接与无头冷重开闭环 | 🚧 探测与模型基线已落地 | `python -m lceda_fabgate detect/doctor` + `pytest` |
-| `G2` | `.eprj3`/`.epro2` WAL 墓碑折叠解析与 `format validate` 联动 | 📋 架构已定稿，待实现 | 单元 + Case 1/2 对比校验 |
-| `G3` | 权威源 + `%PDF-` 魔数手册门禁 + `pre_fab/post_fab` 冻结 | 📋 架构已定稿，待实现 | 假 PDF / 缺手册异常注入测试 |
-| `G4` | CAM 严格 DFM（顶针/EP/HotRod/过孔阻焊/丝印/叠层）+ `CPL_SMT_ONLY` | 📋 架构已定稿，待实现 | Case 1/2/3 Gerber + CPL 复测 |
-| `G5` | 独立副本原地自动修复 + 冷重开二次复核 + 量化对照报告 | 📋 架构已定稿，待实现 | Case 2/3 修复前后 JSON/HTML 对照 |
-| `G6` | 3 组可运行测试案例 + 6+ 模型厂商同套样例实测矩阵 + 演示视频 | 📋 基线已建立，赛期持续推进 | [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md) |
+| `G1` | 跨平台 `lceda-pro` / `easyeda-pro` 探测、桥接与无头冷重开闭环 | ✅ 探测/桥接/`EdaCliRunner` 封装已落地 | `python -m lceda_fabgate detect/doctor` + `pytest` |
+| `G2` | `.eprj3`/`.epro2` WAL 墓碑折叠解析与 `format validate` 联动 | ✅ `wal_parser` 已落地并通过单测 | `python -m lceda_fabgate inspect` + `tests/test_wal_and_docs.py` |
+| `G3` | 权威源 + `%PDF-` 魔数手册门禁 + `pre_fab/post_fab` 冻结 | ✅ `datasheet_gate` 已落地并通过假 PDF 注入测试 | `python -m lceda_fabgate check-docs` |
+| `G4` | CAM 严格 DFM（顶针/EP/HotRod/过孔阻焊/丝印/叠层）+ `CPL_SMT_ONLY` | ✅ `cam_dfm_gate` & `smt_filter` 已落地并通过测试 | `python -m lceda_fabgate check-cam` / `filter-cpl` |
+| `G5` | 独立副本原地自动修复 + 冷重开二次复核 + 量化对照报告 | ✅ `safe_autofix` + `pipeline` + `reporting` 已落地 | `python -m lceda_fabgate autofix` + `tests/test_autofix_and_pipeline.py` |
+| `G6` | 3 组可运行测试案例 + 6+ 模型厂商同套样例实测矩阵 + 演示视频 | 🚧 Case 3 已随仓跑通；Case 1/2 实板与多模型评测待推进 | [cases/README.md](cases/README.md) & [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md) |
 
 ---
 

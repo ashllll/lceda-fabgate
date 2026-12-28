@@ -1,0 +1,21 @@
+{
+  "pre_fab": [
+    {
+      "id": "PF-01",
+      "title": "Verify TPS54202 Vout <= 4.57V backfeed protection margin",
+      "status": "PASS"
+    },
+    {
+      "id": "PF-02",
+      "title": "Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+      "status": "OPEN"
+    }
+  ],
+  "post_fab": [
+    {
+      "id": "BF-01",
+      "title": "Measure Schottky reverse leakage current at 85C thermal soak",
+      "status": "PENDING"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{"type":"DOCHEAD","ticket":1}||{"docType":"PCB","name":"Case3_Defect_Board"}|
+{"type":"COMPONENT","id":"pcb_pg1","ticket":1}||{"x":1000,"y":1000,"attrs":{"Designator":"PG1","FootprintName":"POGO-TH-1.5MM"}}|
+{"type":"COMPONENT","id":"pcb_c99","ticket":1}||{"x":1200,"y":1000,"attrs":{"Designator":"C99","FootprintName":"C0603","Add into BOM":false}}|
+{"type":"PAD","id":"pad_pg1_smd","ticket":1}||{"layerId":1,"designator":"PG1","num":"1","netName":"SWDIO","centerX":393.701,"centerY":393.701,"defaultPad":{"padType":"ELLIPSE","width":59.055,"height":59.055},"topPasteExpansion":0,"pasteMaskEnabled":true,"isPogo":true}|
+{"type":"PAD","id":"pad_dnp_1","ticket":1}||{"layerId":1,"designator":"C99","num":"1","netName":"SW_NODE","centerX":787.402,"centerY":393.701,"defaultPad":{"padType":"RECT","width":31.496,"height":35.433},"topPasteExpansion":0,"pasteMaskEnabled":true,"isDnp":true}|
+{"type":"PAD","id":"pad_u2_ep","ticket":1}||{"layerId":1,"designator":"U2","num":"17","netName":"GND","centerX":1181.102,"centerY":787.402,"defaultPad":{"padType":"RECT","width":118.110,"height":118.110},"pasteCoverageRatio":1.0,"pasteSegmented":false}|
+{"type":"PAD","id":"pad_zombie_mh1","ticket":1}||{"layerId":12,"designator":"MH1","num":"1","netName":"","centerX":100,"centerY":100,"defaultPad":{"padType":"NONE","width":0,"height":0}}|
+{"type":"POUR","id":"pour_vin","ticket":1}||{"layerId":1,"netName":"VIN_12V","trackConnectMode":1,"singleLayerPadModel":0,"priority":1}|
+{"type":"POUR","id":"pour_gnd","ticket":1}||{"layerId":1,"netName":"GND","trackConnectMode":0,"singleLayerPadModel":1,"priority":1}|
+{"type":"TEXT","id":"silk_bot_rev","ticket":1}||{"layerId":4,"text":"REV 1.0 CASE3","mirror":true}|
+{"type":"VIA","id":"via_1","ticket":1}||{"x":500,"y":500,"netName":"GND"}|
+{"type":"VIA","id":"via_old","ticket":1}||{"x":600,"y":600,"netName":"GND"}|
+{"type":"VIA","id":"via_old","ticket":2}||null|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",1]","ticket":1}||{"zIndex":1,"thickness":1.378}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",101]","ticket":1}||{"zIndex":2,"thickness":8.283}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",15]","ticket":1}||{"zIndex":3,"thickness":0.689}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",102]","ticket":1}||{"zIndex":4,"thickness":41.929}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",16]","ticket":1}||{"zIndex":5,"thickness":0.689}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",103]","ticket":1}||{"zIndex":6,"thickness":5.000}|
+{"type":"LAYER_PHYS","id":"[\"LAYER_PHYS\",2]","ticket":1}||{"zIndex":7,"thickness":1.378}|

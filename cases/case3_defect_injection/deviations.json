@@ -1,0 +1,12 @@
+{
+  "deviations": [
+    {
+      "rule_id": "OBS-RT-33",
+      "location": "(12.4, 28.1) mm",
+      "net": "BAT_NEG",
+      "measured_geometry": "0.339 mm center clearance",
+      "reason_unfixable": "Locked same-net Kelvin sense pad geometry",
+      "retest_condition": "Re-evaluate if sense resistor rotates in next revision"
+    }
+  ]
+}

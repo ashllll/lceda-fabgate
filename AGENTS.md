@@ -2,7 +2,7 @@
 
 ## 1. 架构与目录边界
 - `SKILL.md`：Agent Skill 主入口（渐进式按需路由，常驻精简）；专项反例与规则下沉至 `references/`。
-- `src/lceda_fabgate/`：零必选外部依赖的确定性检验与闭环修复引擎（`eda_detector` / `wal_parser` / `sch_gate` / `cam_gate` / `smt_filter` / `auto_fix` / `cli_runner`）。
+- `src/lceda_fabgate/`：零必选外部依赖的确定性检验、多厂商 LLM 审校与闭环修复引擎（`eda_detector` / `wal_parser` / `datasheet_gate` / `sch_gate` / `elec_mech_gate` / `llm_reviewer` / `cam_dfm_gate` / `smt_filter` / `safe_autofix` / `cli_runner` / `pipeline` / `reporting` / `benchmark`）。
 - `cases/`：3 组可运行验证工程与缺陷注入基线；禁止直接修改用户原始板卡主工程，所有写操作仅限独立临时副本。
 - `docs/`：架构规划（`architecture.md`）、立项目标验收表（`acceptance-matrix.md`）、双板经验映射（`lessons-from-two-boards.md`）、多模型评测记录（`multi-model-benchmark.md`）与会话日志（`sessions/`）。
 

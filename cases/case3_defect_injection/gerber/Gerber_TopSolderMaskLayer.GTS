@@ -1,0 +1,7 @@
+G04 Case 3 Synthetic Top Solder Mask Layer (.GTS)*
+%FSLAX44Y44*%
+%MOMM*%
+%ADD10R,1.2000X1.0000*%
+D10*
+X0300000Y0200000D03*
+M02*
