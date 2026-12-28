@@ -45,12 +45,49 @@ from .wal_parser import (
     PlacedPad,
     ProjectSnapshot,
     WalDocument,
+    is_copper_layer,
     pad_dimensions_mm,
     pad_has_real_hole,
 )
 
 PASTE_DISABLE_SENTINEL_MIL = -3937.008
 POWER_NET_HINTS = ("VIN", "VBUS", "VCC", "VDD", "GND", "PGND", "SW", "VOUT", "5V", "12V", "3V3", "VBAT")
+SW_NET_RE = re.compile(r"(?:^|_)(?:SW\d*|LX\d*|PH\d*)(?:$|_)", re.IGNORECASE)
+
+
+def _segment_intersects_box(
+    sx: float,
+    sy: float,
+    ex: float,
+    ey: float,
+    bx1: float,
+    by1: float,
+    bx2: float,
+    by2: float,
+) -> bool:
+    """Liang-Barsky 2D segment-vs-AABB intersection check."""
+    dx = ex - sx
+    dy = ey - sy
+    p = (-dx, dx, -dy, dy)
+    q = (sx - bx1, bx2 - sx, sy - by1, by2 - sy)
+    u1, u2 = 0.0, 1.0
+    for pi, qi in zip(p, q):
+        if abs(pi) < 1e-9:
+            if qi < 0.0:
+                return False
+        else:
+            t = qi / pi
+            if pi < 0.0:
+                if t > u2:
+                    return False
+                if t > u1:
+                    u1 = t
+            else:
+                if t < u1:
+                    return False
+                if t < u2:
+                    u2 = t
+    return u1 <= u2
 
 
 @dataclass(frozen=True)
@@ -449,9 +486,15 @@ def _audit_pcb_snapshot(
         "pour_connect_violations": 0,
         "bottom_silk_mirror_violations": 0,
         "stackup_asymmetry_violations": 0,
+        "via_in_pad_violations": 0,
     }
 
     comp_by_des = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
+    pcb_comp_by_des = {c.designator: c for c in snapshot.pcb_components if c.designator}
+    pads_by_des: dict[str, list[PlacedPad]] = defaultdict(list)
+    for pad in snapshot.placed_pads:
+        if pad.designator and not pad.is_free_pad:
+            pads_by_des[pad.designator].append(pad)
 
     # 1. Audit instantiated + free pads across the board
     reported_dnp_fill_des: set[str] = set()
@@ -782,6 +825,219 @@ def _audit_pcb_snapshot(
                         )
                     )
 
+        # 2e. Active copper layer count & D3_ATTRIBUTE solder-mask color
+        active_cu_layers = sum(
+            1
+            for lr in doc.by_type("LAYER")
+            if is_copper_layer(lr.payload.get("layerId")) and lr.payload.get("use") is True
+        )
+        if active_cu_layers == 0:
+            active_cu_layers = 4 if len(phys_recs) >= 7 else 2
+
+        board_color = "green"
+        d3_recs = doc.by_type("D3_ATTRIBUTE")
+        if d3_recs:
+            board_color = str(d3_recs[0].payload.get("boardColor") or "green").strip().lower()
+
+        # 2f. CAM-13-VIA-IN-PAD (P0 on 2/4-layer non-EP SMD pads) & CAM-14-JLCPCB-ECON via drill check
+        min_econ_drill_mm = 0.295 if active_cu_layers <= 2 else 0.195
+        smd_signal_pads: list[tuple[PlacedPad, float, float, float, float]] = []
+        for pad in snapshot.placed_pads:
+            if pad.is_free_pad or pad.has_real_hole or pad.layer_id not in (1, 2):
+                continue
+            pcomp = pcb_comp_by_des.get(pad.designator) or comp_by_des.get(pad.designator)
+            if pcomp is not None and (not pcomp.add_into_bom or pcomp.mount_type != "SMD"):
+                continue
+            if (pad.width_mm * pad.height_mm) >= 2.0:
+                continue
+            rot90 = pcomp is not None and (int(round(pcomp.angle)) % 180 == 90)
+            ew = pad.height_mm if rot90 else pad.width_mm
+            eh = pad.width_mm if rot90 else pad.height_mm
+            smd_signal_pads.append((pad, pad.world_x_mil * MIL_TO_MM, pad.world_y_mil * MIL_TO_MM, ew / 2.0, eh / 2.0))
+
+        econ_via_warned = False
+        for vrec in doc.by_type("VIA"):
+            vp = vrec.payload
+            vx_mm = float(vp.get("centerX") or 0.0) * MIL_TO_MM
+            vy_mm = float(vp.get("centerY") or 0.0) * MIL_TO_MM
+            hole_mm = float(vp.get("holeDiameter") or 0.0) * MIL_TO_MM
+            if 0.01 < hole_mm < min_econ_drill_mm and not econ_via_warned:
+                econ_via_warned = True
+                observations.append(
+                    Finding(
+                        rule_id="CAM-14-JLCPCB-ECON",
+                        severity="P1",
+                        category="jlcpcb_economy",
+                        message=(
+                            f"{active_cu_layers}-layer board uses via drill Ø{hole_mm:.2f} mm "
+                            f"(< {min_econ_drill_mm:.2f} mm JLCPCB standard economy threshold; incurs precision drill surcharge)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"via_id": vrec.record_id, "hole_mm": round(hole_mm, 3), "layers": active_cu_layers},
+                    )
+                )
+            if active_cu_layers < 6:
+                for pad, px_mm, py_mm, hw_mm, hh_mm in smd_signal_pads:
+                    if abs(vx_mm - px_mm) <= hw_mm and abs(vy_mm - py_mm) <= hh_mm:
+                        counts["via_in_pad_violations"] += 1
+                        findings.append(
+                            Finding(
+                                rule_id="CAM-13-VIA-IN-PAD",
+                                severity="P0",
+                                category="via_in_pad",
+                                message=(
+                                    f"Via ({vrec.record_id}) drilled inside SMD signal pad {pad.designator}.{pad.pad_num} "
+                                    f"on {active_cu_layers}-layer board (causes solder wicking/tombstoning without paid resin-plugged VIPPO)."
+                                ),
+                                location=doc.source_file,
+                                designator=pad.designator or None,
+                                net=pad.net_name or None,
+                                evidence={"via_id": vrec.record_id, "x_mm": round(vx_mm, 3), "y_mm": round(vy_mm, 3)},
+                            )
+                        )
+                        break
+
+        # 2g. CAM-14-JLCPCB-ECON trace width & CAM-10-SW-BELLY switching trace under IC belly
+        min_econ_trace_mil = 4.95 if active_cu_layers <= 2 else 3.45
+        econ_trace_warned = False
+        ic_bellies: list[tuple[str, int, float, float, float, float, set[str]]] = []
+        for des, ic_pads in sorted(pads_by_des.items()):
+            if not des.upper().startswith(("U", "IC")) or len(ic_pads) < 6:
+                continue
+            sw_nets = {pd.net_name for pd in ic_pads if pd.net_name and SW_NET_RE.search(pd.net_name)}
+            if not sw_nets:
+                continue
+            xs = [pd.world_x_mil for pd in ic_pads]
+            ys = [pd.world_y_mil for pd in ic_pads]
+            span_x = max(xs) - min(xs)
+            span_y = max(ys) - min(ys)
+            if span_x > 20.0 and span_y > 20.0:
+                ic_layer = ic_pads[0].layer_id
+                ic_bellies.append(
+                    (
+                        des,
+                        ic_layer,
+                        min(xs) + 0.25 * span_x,
+                        min(ys) + 0.25 * span_y,
+                        max(xs) - 0.25 * span_x,
+                        max(ys) - 0.25 * span_y,
+                        sw_nets,
+                    )
+                )
+
+        warned_belly_ics: set[str] = set()
+        for lrec in doc.by_type("LINE") + doc.by_type("TRACK"):
+            lp = lrec.payload
+            lid = lp.get("layerId")
+            if not is_copper_layer(lid):
+                continue
+            sw_mil = float(lp.get("strokeWidth") or lp.get("width") or 0.0)
+            if 0.1 < sw_mil < min_econ_trace_mil and not econ_trace_warned:
+                econ_trace_warned = True
+                observations.append(
+                    Finding(
+                        rule_id="CAM-14-JLCPCB-ECON",
+                        severity="P1",
+                        category="jlcpcb_economy",
+                        message=(
+                            f"{active_cu_layers}-layer board has copper trace width {sw_mil:.2f} mil "
+                            f"(< {min_econ_trace_mil:.1f} mil JLCPCB economy threshold)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"track_id": lrec.record_id, "width_mil": round(sw_mil, 2)},
+                    )
+                )
+            tnet = str(lp.get("netName") or lp.get("net") or "").strip()
+            if tnet and SW_NET_RE.search(tnet) and "startX" in lp and "endX" in lp:
+                sx, sy = float(lp["startX"]), float(lp["startY"])
+                ex, ey = float(lp["endX"]), float(lp["endY"])
+                for des, ic_lid, bx1, by1, bx2, by2, _ in ic_bellies:
+                    if des not in warned_belly_ics and int(lid) == ic_lid and _segment_intersects_box(sx, sy, ex, ey, bx1, by1, bx2, by2):
+                        warned_belly_ics.add(des)
+                        observations.append(
+                            Finding(
+                                rule_id="CAM-10-SW-BELLY",
+                                severity="P1",
+                                category="power_integrity",
+                                message=(
+                                    f"Switching node trace '{tnet}' ({lrec.record_id}) routes underneath "
+                                    f"power IC {des} belly — couples dV/dt switching noise into FB/AGND."
+                                ),
+                                location=doc.source_file,
+                                designator=des,
+                                net=tnet,
+                            )
+                        )
+
+        # 2h. CAM-11-SILK-SIZE minimum silkscreen character height / stroke width
+        for srec in doc.by_type("STRING") + doc.by_type("TEXT"):
+            sp = srec.payload
+            if sp.get("layerId") not in (3, 4):
+                continue
+            fh_mm = float(sp.get("fontSize") or 0.0) * MIL_TO_MM
+            sw_mm = float(sp.get("strokeWidth") or 0.0) * MIL_TO_MM
+            if (0.01 < fh_mm < 0.78) or (0.01 < sw_mm < 0.145):
+                observations.append(
+                    Finding(
+                        rule_id="CAM-11-SILK-SIZE",
+                        severity="P2",
+                        category="silkscreen_legibility",
+                        message=(
+                            f"Silkscreen text '{sp.get('text', '')}' ({srec.record_id}) has height={fh_mm:.2f} mm, "
+                            f"stroke={sw_mm:.2f} mm (JLCPCB recommended >= 0.80 mm height & >= 0.15 mm stroke)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"record_id": srec.record_id, "height_mm": round(fh_mm, 3), "stroke_mm": round(sw_mm, 3)},
+                    )
+                )
+
+        # 2i. CAM-14-GREEN-MASK fine-pitch (<=0.26 mm solder-mask bridge) solder mask color advisory
+        fine_pitch_ics: list[str] = []
+        for des, ic_pads in sorted(pads_by_des.items()):
+            if not des.upper().startswith(("U", "IC")) or len(ic_pads) < 6:
+                continue
+            pcomp = pcb_comp_by_des.get(des)
+            rot90 = pcomp is not None and (int(round(pcomp.angle)) % 180 == 90)
+            found_fine = False
+            for i in range(len(ic_pads)):
+                if found_fine:
+                    break
+                a = ic_pads[i]
+                aw = a.height_mm if rot90 else a.width_mm
+                ah = a.width_mm if rot90 else a.height_mm
+                ax, ay = a.world_x_mil * MIL_TO_MM, a.world_y_mil * MIL_TO_MM
+                for j in range(i + 1, len(ic_pads)):
+                    b = ic_pads[j]
+                    if a.pad_num == b.pad_num or a.layer_id != b.layer_id:
+                        continue
+                    bw = b.height_mm if rot90 else b.width_mm
+                    bh = b.width_mm if rot90 else b.height_mm
+                    bx, by = b.world_x_mil * MIL_TO_MM, b.world_y_mil * MIL_TO_MM
+                    center_d = math.hypot(ax - bx, ay - by)
+                    if 0.30 <= center_d <= 0.60:
+                        gap_x = max(0.0, abs(ax - bx) - 0.5 * (aw + bw))
+                        gap_y = max(0.0, abs(ay - by) - 0.5 * (ah + bh))
+                        edge_gap = max(gap_x, gap_y)
+                        if 0.05 <= edge_gap <= 0.26:
+                            fine_pitch_ics.append(des)
+                            found_fine = True
+                            break
+        if fine_pitch_ics:
+            sev = "P1" if board_color != "green" else "INFO"
+            observations.append(
+                Finding(
+                    rule_id="CAM-14-GREEN-MASK",
+                    severity=sev,  # type: ignore[arg-type]
+                    category="jlcpcb_solder_mask",
+                    message=(
+                        f"Fine-pitch SMD package(s) {fine_pitch_ics} require GREEN solder mask at JLCPCB "
+                        f"for >=0.10 mm solder-mask bridge retention (current 3D boardColor='{board_color}')."
+                    ),
+                    location=doc.source_file,
+                    evidence={"fine_pitch_components": fine_pitch_ics, "board_color": board_color},
+                )
+            )
+
     return findings, observations, counts
 
 
@@ -803,13 +1059,16 @@ def _iter_gerber_streams(gerber_source: Path) -> list[tuple[str, str]]:
 def _audit_gerber_source(
     gerber_source: Path,
     snapshot: ProjectSnapshot | None = None,
-) -> tuple[list[Finding], dict[str, Any]]:
+) -> tuple[list[Finding], list[Finding], dict[str, Any]]:
     """Run geometric CAM checks across RS-274X Gerber + Excellon drill streams."""
     findings: list[Finding] = []
+    observations: list[Finding] = []
     top_paste: list[GerberShape] = []
     bot_paste: list[GerberShape] = []
     top_mask: list[GerberShape] = []
     bot_mask: list[GerberShape] = []
+    top_silk: list[GerberShape] = []
+    bot_silk: list[GerberShape] = []
     copper_shapes: list[GerberShape] = []
     gko_loops: list[GerberShape] = []
     drills: list[DrillHit] = []
@@ -830,6 +1089,12 @@ def _audit_gerber_source(
         elif ext == ".GBS" or "BOTTOMSOLDERMASK" in name_u:
             sh, _ = parse_gerber_shapes(content, fname)
             bot_mask.extend(sh)
+        elif ext == ".GTO" or "TOPSILK" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            top_silk.extend(sh)
+        elif ext == ".GBO" or "BOTTOMSILK" in name_u:
+            sh, _ = parse_gerber_shapes(content, fname)
+            bot_silk.extend(sh)
         elif ext == ".GKO" or "BOARDOUTLINE" in name_u:
             _, lp = parse_gerber_shapes(content, fname)
             gko_loops.extend(lp)
@@ -886,11 +1151,18 @@ def _audit_gerber_source(
                 )
                 break
 
-    # 2. Bidirectional .GTP/.GBP check against instantiated pads (populated SMD > 0 & DNP/THT == 0)
+    # 2. Bidirectional .GTP/.GBP check against instantiated pads (populated SMD > 0 & DNP/THT == 0 & HotRod bar segmented)
     missing_smd_paste_count = 0
     dnp_paste_leak_count = 0
+    hotrod_unsegmented_gerber_count = 0
     if snapshot is not None and (top_paste or bot_paste):
         comp_by_des = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
+        pcb_comp_by_des = {c.designator: c for c in snapshot.pcb_components if c.designator}
+        pad_count_by_des: dict[str, int] = defaultdict(int)
+        for pd in snapshot.placed_pads:
+            if pd.designator and not pd.is_free_pad:
+                pad_count_by_des[pd.designator] += 1
+
         for pad in snapshot.placed_pads:
             if pad.is_free_pad or pad.layer_id not in (1, 2):
                 continue
@@ -899,19 +1171,24 @@ def _audit_gerber_source(
                 continue
             layer_paste = top_paste if pad.layer_id == 1 else bot_paste
             if not layer_paste and pad.layer_id == 2:
-                # Single-sided top-only SMT boards often omit .GBP if 0 bottom SMD parts
                 if comp.add_into_bom and comp.mount_type == "SMD":
                     pass
                 else:
                     continue
 
+            pcomp = pcb_comp_by_des.get(pad.designator) or comp
+            rot90 = int(round(pcomp.angle)) % 180 == 90
+            eff_w = pad.height_mm if rot90 else pad.width_mm
+            eff_h = pad.width_mm if rot90 else pad.height_mm
+
             cx_mm = pad.world_x_mil * MIL_TO_MM
             cy_mm = pad.world_y_mil * MIL_TO_MM
-            hw = max(pad.width_mm / 2.0, 0.08)
-            hh = max(pad.height_mm / 2.0, 0.08)
-            hit_paste = any(
-                ps.overlaps_box(cx_mm - hw, cy_mm - hh, cx_mm + hw, cy_mm + hh) for ps in layer_paste
-            )
+            hw = max(eff_w / 2.0, 0.08)
+            hh = max(eff_h / 2.0, 0.08)
+            overlapping_paste = [
+                ps for ps in layer_paste if ps.overlaps_box(cx_mm - hw, cy_mm - hh, cx_mm + hw, cy_mm + hh)
+            ]
+            hit_paste = bool(overlapping_paste)
 
             is_dnp_or_tht = (not comp.add_into_bom) or (comp.mount_type in {"DNP", "THT"}) or pad.has_real_hole
             if is_dnp_or_tht and hit_paste:
@@ -934,7 +1211,7 @@ def _audit_gerber_source(
                 not is_dnp_or_tht
                 and comp.add_into_pcb
                 and comp.mount_type == "SMD"
-                and (pad.width_mm * pad.height_mm >= 0.04)
+                and (eff_w * eff_h >= 0.04)
                 and not hit_paste
             ):
                 missing_smd_paste_count += 1
@@ -951,6 +1228,38 @@ def _audit_gerber_source(
                         designator=pad.designator,
                     )
                 )
+            elif (
+                not is_dnp_or_tht
+                and comp.mount_type == "SMD"
+                and pad.designator.upper().startswith("U")
+                and pad_count_by_des.get(pad.designator, 0) >= 8
+                and hit_paste
+            ):
+                long_side = max(eff_w, eff_h)
+                short_side = min(eff_w, eff_h)
+                aspect = long_side / short_side if short_side > 0 else 0.0
+                if long_side >= 2.5 and 0.15 <= short_side <= 0.65 and aspect >= 5.5:
+                    pad_area = eff_w * eff_h
+                    paste_area = sum(ps.area_mm2 for ps in overlapping_paste)
+                    max_span = max(
+                        (ps.width_mm if eff_w >= eff_h else ps.height_mm) for ps in overlapping_paste
+                    )
+                    if paste_area > 0.90 * pad_area and max_span > 0.85 * long_side:
+                        hotrod_unsegmented_gerber_count += 1
+                        findings.append(
+                            Finding(
+                                rule_id="CAM-03-HOTROD",
+                                severity="P0",
+                                category="gerber_hotrod_paste",
+                                message=(
+                                    f"TI HotRod QFN elongated power bar {pad.designator}.{pad.pad_num} "
+                                    f"({short_side:.2f}x{long_side:.2f} mm) has unsegmented Gerber paste "
+                                    f"(span={max_span:.2f} mm > 85%, ratio={paste_area / pad_area:.0%} > 90%)."
+                                ),
+                                location="Gerber_TopPasteMaskLayer.GTP" if pad.layer_id == 1 else "Gerber_BottomPasteMaskLayer.GBP",
+                                designator=pad.designator,
+                            )
+                        )
 
     # 3. CAM-05: Untented/non-plugged via drill falling inside solder mask opening
     via_mask_hits = 0
@@ -1026,6 +1335,29 @@ def _audit_gerber_source(
                     )
                 )
 
+    # 6. CAM-11-SILK-ON-MASK: Gerber silkscreen ink falling inside solder-mask openings
+    silk_on_mask_hits = 0
+    for silk_shapes, mask_shapes in ((top_silk, top_mask), (bot_silk, bot_mask)):
+        if not silk_shapes or not mask_shapes:
+            continue
+        for ss in silk_shapes:
+            if any(ms.contains_point(ss.cx, ss.cy, margin_mm=-0.03) for ms in mask_shapes):
+                silk_on_mask_hits += 1
+                if silk_on_mask_hits <= 10:
+                    observations.append(
+                        Finding(
+                            rule_id="CAM-11-SILK-ON-MASK",
+                            severity="P1",
+                            category="silkscreen_on_solder_mask",
+                            message=(
+                                f"Silkscreen feature on {ss.layer_file} at ({ss.cx:.2f}, {ss.cy:.2f}) mm "
+                                "overlaps exposed solder-mask opening."
+                            ),
+                            location=ss.layer_file,
+                            evidence={"x_mm": round(ss.cx, 3), "y_mm": round(ss.cy, 3)},
+                        )
+                    )
+
     metrics = {
         "gerber_paste_shapes": len(all_paste),
         "gerber_mask_shapes": len(all_mask),
@@ -1035,12 +1367,14 @@ def _audit_gerber_source(
         "gerber_tht_paste_hits": tht_paste_hits,
         "gerber_dnp_paste_leaks": dnp_paste_leak_count,
         "gerber_missing_smd_paste": missing_smd_paste_count,
+        "gerber_hotrod_unsegmented_bars": hotrod_unsegmented_gerber_count,
+        "gerber_silk_on_solder_mask_hits": silk_on_mask_hits,
         "via_drill_in_solder_mask_count": via_mask_hits,
         "npth_copper_encroachments": npth_copper_encroachments,
         "narrow_gko_slots": narrow_slots,
         "flying_probe_components": flying_probe_comps,
     }
-    return findings, metrics
+    return findings, observations, metrics
 
 
 def run_cam_dfm_gate(
@@ -1064,8 +1398,9 @@ def run_cam_dfm_gate(
     if gerber_dir:
         gpath = Path(gerber_dir).resolve()
         if gpath.is_dir() or (gpath.is_file() and zipfile.is_zipfile(gpath)):
-            g_findings, g_metrics = _audit_gerber_source(gpath, snapshot=snapshot)
+            g_findings, g_obs, g_metrics = _audit_gerber_source(gpath, snapshot=snapshot)
             findings.extend(g_findings)
+            observations.extend(g_obs)
             metrics.update(g_metrics)
         else:
             findings.append(
