@@ -13,11 +13,11 @@
 **LCEDA-FabGate** 定位为任意人工或 AI 画板流程下游的**零信任量产放行关口**，严格执行**三态裁决**（`RELEASE_ALLOWED` / `OFFLINE_CLEAN_UNVERIFIED` / `RELEASE_BLOCKED`）：
 
 1. **Gate 1 — 权威源与流式手册门禁（`datasheet_gate`）**：以当前 `.eprj3` / EDA 工程回读为唯一权威源；流式校验本地手册 `%PDF-` 魔数（拦截 403 WAF 伪装 HTML 假 `.pdf`）与 `datasheets-manifest.json` SHA-256 漂移（`DOC-04`），采用词边界与芯片家族前缀匹配，严格拆分阻断级 `pre_fab` 冻结项与 `post_fab` 首板实测项。
-2. **Gate 2 — 4.1.140 多 `DOCHEAD` WAL 折叠与原理图体检（`wal_parser` + `sch_gate`）**：原生隔离内嵌 `SYMBOL`/`FOOTPRINT`/`DEVICE` 库子文档与主 `SCH_PAGE`/`PCB`，折叠 `HEADER|||` 空墓碑与 `={...}` 属性模板，拦截 `$1N*..$4N*` 未命名网络、跨页同料号 `Value` 拆行（`SCH-LB-11`）、`SCH ↔ PCB` 位号失步（`SCH-SYNC-01`）、`5-unit` 网格偏移及官方 `lceda-pro format validate` 结构错误。
-3. **Gate 3 — 电气/机械确定性机检 + 14 厂商统一 LLM 深审（`elec_mech_gate` + `llm_reviewer`）**：确定性执行排母+短公针+弹簧顶针 **Z 轴双向容差闭环**（`MECH-01`，同时防压死与防悬空）、有轨 ESD（`USBLC6`）未插电钳死板载 USB 检测（`ELEC-03`）、5V Buck 向电脑 USB 倒灌检测（`ELEC-02`）、`PG/FAULT` 跨域上拉核查（`ELEC-01`）、`AGND` 单点星形汇地核查（`ELEC-08`）；并内置纯标准库 4 协议适配器支持 **14 家全球模型厂商**混合深审。
-4. **Gate 4A — 双向 `.GTP` CAM 严格 DFM 与 4.1.140 引擎排雷（`cam_dfm_gate`）**：原生解析 Gerber `.zip`/目录（支持 `%AMRoundRect`、`G36/G37` 填充区、`FSLAX45Y45`、Excellon `G85` 槽孔与 `Via/PTH/NPTH` 角色分流），强制执行**双向 `.GTP` 钢网门禁**（100% 实贴 SMD `>0` 防零孔径 SMD 陷阱误抹锡膏 + 100% THT/DNP `==0` 防顶针灌锡与 `layerId=7` `FILL` 泄漏）、HotRod/大 EP 分窗（`CAM-03`）、4.1.140 `copperRegion` `NON_CONNECT` 十字孤槽与 `POUR.order` 吞铜（`CAM-04`）、过孔入阻焊（`CAM-05`）、底层反字（`CAM-06`）、`padType="NONE"` 僵尸焊盘与 M3 `NPTH` 退铜（`CAM-07`）、对称叠层与 `.GKO ≥ 1.00 mm` 隔热槽（`CAM-08`）。
+2. **Gate 2 — 4.1.140 多 `DOCHEAD` WAL 折叠与原理图深度体检（`wal_parser` + `sch_gate`）**：同时支持 `.eprj3`、`.epro2` 归档与 `.epru`/`.esch2`/`.epcb2`（自动跳过备份目录并拦截多 PCB 混叠 `SCH-MULTI-PCB-01`）；隔离内嵌 `SYMBOL`/`FOOTPRINT`/`DEVICE` 库子文档，拦截 `SYMBOL ↔ FOOTPRINT` 引脚数失步（`SCH-PIN2PAD-01`，防删裸盘触发 `PIN2PAD` ERC）、单脚死端命名网（`SCH-NET-SINGLE-01`）、`$1N*..$4N*` 未命名网络、跨页同料号 `Value` 拆行（`SCH-LB-11`）、`SCH ↔ PCB` 位号失步，并审计斜线/合并离线拐点（`SCH-WR-03`/`SCH-GRID-WIRE-01`）、分域地符号错绑（`SCH-NF-04`）、`Undefined` 引脚类型 ERC 盲区（`SCH-ERC-MATRIX-01`）与原理图 PNG 截图新鲜度（`SCH-PNG-FRESH-01`）。
+3. **Gate 3A & 3B — 电气/机械确定性机检 + 软硬件引脚/Strapping 对齐 + 14 厂商统一 LLM 深审（`elec_mech_gate` + `firmware_gate` + `llm_reviewer`）**：确定性执行排母+短公针+弹簧顶针 **Z 轴双向容差闭环**（`MECH-01`）、`<2.54 mm` 窄距背面顶针外径净距核验（`MECH-02`）、3D 线缆插头插拔走廊（`MECH-03`）、有轨 ESD（`USBLC6`）断电钳位（`ELEC-03`）、5V Buck 向 USB 倒灌（`ELEC-02`）、外置 5P USB 口裸引 `EN/CHIP_PU` 防 OTG 死复位（`ELEC-05`）、电池口单向 TVS 反接负压击穿（`ELEC-06`）、DC-DC 内部 `VCC` 旁路电容误回 `AGND`（`ELEC-07`）、`AGND` 星形汇地（`ELEC-08`）、功率肖特基高温反向漏电抬升 MOSFET 高阻栅压（`ELEC-09`）；内置 **`G3B-FIRMWARE`** 直接解析 ESPHome `.yaml` / C 头文件 / JSON 引脚表，拦截未布线悬空 GPIO（`FW-PIN-01`）、固件与硬件 `SDA/SCL` 接反（`FW-I2C-SWAP-01`）、I²C 地址撞车（`FW-I2C-ADDR-01`）、原生 USB 引脚抢占（`FW-USB-PIN-01`）与 `GPIO45` `VDD_SPI` 1.8V 冷启动 Strapping 死锁（`FW-STRAPPING-01`）；并支持 **14 家全球模型厂商**混合深审。
+4. **Gate 4A — 双向 `.GTP` CAM 严格 DFM、HotRod 分段与嘉立创工艺防呆（`cam_dfm_gate`）**：原生解析 Gerber `.zip`/目录与 Excellon `G85`/角色分流，强制执行**双向 `.GTP` 钢网门禁**、**TI HotRod QFN 细长功率条 Gerber 级分段开窗核验**（`CAM-03-HOTROD`）、2/4 层非盘中孔拦截（`CAM-13-VIA-IN-PAD`）、4.1.140 `copperRegion` `NON_CONNECT` 十字孤槽与 `POUR.order` 吞铜（`CAM-04`）、过孔入阻焊（`CAM-05`）、底层反字（`CAM-06`）、僵尸焊盘与 M3 `NPTH` 退铜（`CAM-07`）、对称叠层与 `.GKO ≥ 1.00 mm` 隔热槽（`CAM-08`）、DC-DC `SW` 穿芯片腹部（`CAM-10-SW-BELLY`）、丝印字高/压阻焊（`CAM-11`）及嘉立创经济工艺防加价与 `0.50 mm` 密脚绿油阻焊桥预警（`CAM-14`）。
 5. **Gate 4B — UTF-16LE / XLSX 纯贴片 `CPL_SMT_ONLY` 净化与 BOM 对账（`smt_filter`）**：零外部依赖解析嘉立创 EDA 原生 **UTF-16LE + TAB** `.csv` 与 `.xlsx`，结合原生 `SMD=No` 列、`200 °C` 矮排母黑名单与 PCB 真实孔径（`width > 0`）剔除插件与 DNP，强制校验 `len(CPL_SMT_ONLY) == BOM 实贴 SMD 数`（`SMT-03`）。
-6. **Gate 5 — `DOCHEAD` 作用域独立副本自动修复 + Fail-Closed 冷重开复核 + 2D/3D 预览（`safe_autofix` + `cli_runner`）**：绝不修改用户原工程；在独立 `<out>/copy/` 中按子文档作用域修复白名单缺陷（当 DNP 与实贴件共用封装时**自动克隆独立无钢网 `FOOTPRINT` UUID**，100% 保留实贴兄弟件锡膏），随后无头重导出 Gerber/CPL、逐页跑原生 `sch_Drc` + `rebuildAllCopperRegions` + `ratlineTotal==0` + `pcb_Drc.checkDetailed`，并在独立无头会话导出 2D 成品预览与 3D 多视角渲染图。
+6. **Gate 5 — `DOCHEAD` 作用域副本修复 + 功能合同熔断守卫 + Fail-Closed 冷重开复核 + 2D/3D 预览（`safe_autofix` + `cli_runner`）**：绝不修改用户原工程；在独立 `<out>/copy/` 中按子文档作用域修复白名单缺陷（共享封装 DNP 自动克隆独立无钢网 `FOOTPRINT` UUID），内置**功能网表合同熔断器**（硬断言修复前后位号集合、元件坐标姿态、引脚→网络绑定 100% 零篡改），随后无头重导出 Gerber/CPL、逐页跑原生 `sch_Drc` + `rebuildAllCopperRegions` + `ratlineTotal==0` + `pcb_Drc.checkDetailed`，并在独立无头会话导出 2D 成品预览与 3D 多视角渲染图。
 
 ---
 
@@ -77,6 +77,7 @@ pytest -v
     --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json `
     --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json `
     --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv `
+    --firmware cases/case2_pwm_fan_v5_autofix/firmware.yaml `
     --allow-pcb-auto-nets --format-validate --cold-reopen --markdown
   ```
 - **预期结果**：原工程目录 SHA-256 100% 不变；在 `.work/case2_fixed/copy/` 独立副本上自动修复铺铜规则/优先级/底层丝印/BOM `Value` 并生成 `106` 行 `CPL_SMT_ONLY.csv`，经无头重导 Gerber 与冷重开原生 ERC/DRC 二次复核后，P0 阻断从 **`27 → 0`**，达成 **`RELEASE_ALLOWED`**。
@@ -130,7 +131,7 @@ pytest -v
 |---|---|
 | [SKILL.md](SKILL.md) | 标准化 Agent Skill 主入口（渐进式按需加载） |
 | [references/](references/) | 电气（`pitfalls-electrical.md`）、CAM/DFM（`pitfalls-cam-dfm.md`）、机械与 SMT（`pitfalls-mechanical-smt.md`）反例库 |
-| [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（15 个模块 + 12 个 CLI 子命令） |
+| [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（16 个模块 + 13 个 CLI 子命令，含 `firmware_gate` 软硬件对齐引擎） |
 | [cases/](cases/) | 3 组随仓可运行测试案例与多模型统一评测套件 `benchmark-suite.json` |
 | [evidence/models/](evidence/models/) | 锁定版本 `23899ae` 跨 5 家独立模型厂商（Google / DeepSeek / Moonshot / 美团 / 腾讯混元）实跑存证 |
 | [docs/](docs/) | 架构设计、立项目标逐项验收表、双板经验映射、多模型评测矩阵与演示视频指南 |
