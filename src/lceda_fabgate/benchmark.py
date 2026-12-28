@@ -36,6 +36,7 @@ class BenchmarkCaseSpec:
     cpl_path: str | None = None
     deviations_path: str | None = None
     stage3_config_path: str | None = None
+    firmware_path: str | None = None
 
 
 @dataclass
@@ -119,6 +120,7 @@ def run_vendor_benchmark(
             checklist_path=spec.checklist_path,
             gerber_dir=spec.gerber_dir,
             cpl_path=spec.cpl_path,
+            firmware_path=spec.firmware_path,
             deviations_path=spec.deviations_path,
             stage3_config_path=spec.stage3_config_path,
             llm_config=config,

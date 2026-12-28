@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Verify zero mandatory runtime dependencies and CLI version
+        shell: python
+        run: |
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          deps = data["project"]["dependencies"]
+          assert deps == [], f"Expected zero mandatory runtime dependencies, got {deps}"
+          out = subprocess.check_output([sys.executable, "-m", "lceda_fabgate", "--version"], text=True, encoding="utf-8").strip()
+          print("CLI version:", out)
+          assert out.startswith("lceda-fabgate 0.5.")
+
+      - name: Run full pytest suite
+        shell: bash
+        run: python -m pytest -v
+
+      - name: Verify 3 bundled competition cases and G3B-FIRMWARE via CLI
+        shell: python
+        run: |
+          import json
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          def run_cli(*args: str, expected_rc: int | None = None) -> dict:
+              proc = subprocess.run(
+                  [sys.executable, "-m", "lceda_fabgate", *args],
+                  text=True,
+                  encoding="utf-8",
+                  capture_output=True,
+              )
+              if expected_rc is not None:
+                  assert proc.returncode == expected_rc, (
+                      f"rc={proc.returncode} != {expected_rc}\nstdout={proc.stdout[:500]}\nstderr={proc.stderr}"
+                  )
+              return json.loads(proc.stdout)
+
+          # Case 1: Clean 4-layer baseboard offline audit
+          c1 = run_cli(
+              "audit", "cases/case1_xiao_baseboard_v14_1/project",
+              "--datasheets", "cases/case1_xiao_baseboard_v14_1/datasheets",
+              "--checklist", "cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json",
+              "--stage3-config", "cases/case1_xiao_baseboard_v14_1/stage3-signoff.json",
+              "--gerber-dir", "cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip",
+              "--cpl", "cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv",
+              "--deviations", "cases/case1_xiao_baseboard_v14_1/deviations.json",
+              "--no-probe",
+              expected_rc=1,
+          )
+          assert c1["release_verdict"] == "OFFLINE_CLEAN_UNVERIFIED"
+          assert c1["total_p0_findings"] == 0
+          assert c1["total_deviations"] == 1
+
+          # Case 2: Firmware alignment gate + isolated-copy autofix (27 -> 0 P0)
+          fw2 = run_cli(
+              "check-firmware", "cases/case2_pwm_fan_v5_autofix/project",
+              "--firmware", "cases/case2_pwm_fan_v5_autofix/firmware.yaml",
+              expected_rc=0,
+          )
+          assert fw2["status"] == "PASS"
+
+          with tempfile.TemporaryDirectory() as td2:
+              c2 = run_cli(
+                  "autofix", "cases/case2_pwm_fan_v5_autofix/project",
+                  "--out", td2,
+                  "--datasheets", "cases/case2_pwm_fan_v5_autofix/datasheets",
+                  "--checklist", "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+                  "--stage3-config", "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
+                  "--cpl", "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "--firmware", "cases/case2_pwm_fan_v5_autofix/firmware.yaml",
+                  "--allow-pcb-auto-nets", "--no-probe",
+                  expected_rc=1,
+              )
+              assert c2["release_verdict"] == "OFFLINE_CLEAN_UNVERIFIED"
+              assert c2["total_p0_findings"] == 0
+              assert (Path(td2) / "CPL_SMT_ONLY.csv").is_file()
+
+          # Case 3: Anomaly + defective-firmware injection honest blocking
+          with tempfile.TemporaryDirectory() as td3:
+              c3 = run_cli(
+                  "autofix", "cases/case3_defect_injection/project",
+                  "--out", td3,
+                  "--datasheets", "cases/case3_defect_injection/datasheets",
+                  "--checklist", "cases/case3_defect_injection/fabgate-checklist.json",
+                  "--stage3-config", "cases/case3_defect_injection/stage3-signoff.json",
+                  "--gerber-dir", "cases/case3_defect_injection/gerber",
+                  "--cpl", "cases/case3_defect_injection/cpl_raw.csv",
+                  "--firmware", "cases/case3_defect_injection/firmware_bad.yaml",
+                  "--deviations", "cases/case3_defect_injection/deviations.json",
+                  "--no-probe",
+                  expected_rc=1,
+              )
+              assert c3["release_verdict"] == "RELEASE_BLOCKED"
+              assert c3["autofix"]["fixed_p0_delta"] == 12
+              rules = {f["rule_id"] for g in c3["gates"] for f in g["findings"] if f["severity"] == "P0"}
+              assert {"DOC-01", "MECH-01", "FW-USB-PIN-01", "FW-I2C-ADDR-01", "FW-PIN-01"}.issubset(rules)
+
+          print("All 3 bundled competition cases + G3B-FIRMWARE verified OK!")

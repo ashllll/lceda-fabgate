@@ -2,6 +2,10 @@
 
 > #嘉立创EDA AI生态热身赛
 
+[![CI](https://github.com/ashllll/lceda-fabgate/actions/workflows/ci.yml/badge.svg)](https://github.com/ashllll/lceda-fabgate/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ashllll/lceda-fabgate)](https://github.com/ashllll/lceda-fabgate/releases/tag/v0.5.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 面向嘉立创 EDA 专业版（EasyEDA Pro / `lceda-pro`）的**投板前零信任审校、子文档级独立副本自动修复、多厂商 LLM 混合深审与量产放行 Agent Workflow**。  
 专攻硬件开发与 AI 辅助画板中 **“0 ERC / 0 DRC 依然打废板、贴坏板”** 的高发工程盲区，把从两块真实四层量产级板卡（折叠超 `21.8 万` 条真实 WAL 墓碑）踩坑沉淀出的确定性几何/网表引擎、反例库、14 家大模型统一适配器与官方 `lceda-pro --headless` 冷重开闭环，编译为跨模型、跨平台可复现的投板质量门禁体系。
 
@@ -97,16 +101,17 @@ pytest -v
     --stage3-config cases/case3_defect_injection/stage3-signoff.json `
     --gerber-dir cases/case3_defect_injection/gerber `
     --cpl cases/case3_defect_injection/cpl_raw.csv `
+    --firmware cases/case3_defect_injection/firmware_bad.yaml `
     --deviations cases/case3_defect_injection/deviations.json `
     --no-probe --markdown
   ```
-- **预期结果**：副本自动执行 `8` 项白名单修复动作（消除 `12` 项 P0：`20 → 8`，克隆独立无钢网封装保护同封装实贴电阻锡膏）并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF、Z 轴悬空开路等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
+- **预期结果**：副本自动执行 `8` 项白名单修复动作（消除 `12` 项 P0：`24 → 12`，克隆独立无钢网封装保护同封装实贴电阻锡膏）并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF（`DOC-01`）、Z 轴悬空开路（`MECH-01`）与固件抢占原生 USB / I²C 地址撞车（`FW-USB-PIN-01` / `FW-I2C-ADDR-01` / `FW-PIN-01`）等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
 
 ---
 
 ## 项目功能演示视频（1080p 实测操作 + 异常分支演示）
 
-- **1080p 完整演示视频（含中文旁白与同步字幕）**：见 GitHub Release [`v0.4.0` — `LCEDA-FabGate-Demo-1080p.mp4`](https://github.com/ashllll/lceda-fabgate/releases/tag/v0.4.0)
+- **1080p 完整演示视频（含中文旁白与同步字幕）**：见 GitHub Release [`v0.5.0` — `LCEDA-FabGate-Demo-1080p.mp4`](https://github.com/ashllll/lceda-fabgate/releases/tag/v0.5.0)
 - **分镜时间轴与投稿简介说明**：见 [docs/demo-video-guide.md](docs/demo-video-guide.md)
 
 ---

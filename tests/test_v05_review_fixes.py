@@ -169,3 +169,29 @@ def test_cam_11_silk_line_crossing_solder_mask_opening_detected(tmp_path: Path) 
     )
     gate = run_cam_dfm_gate(snapshot=None, gerber_dir=gdir)
     assert any(o.rule_id == "CAM-11-SILK-ON-MASK" for o in gate.observations)
+
+
+def test_benchmark_case_spec_forwards_firmware_path() -> None:
+    """`BenchmarkCaseSpec` must accept and forward `firmware_path` so `cases/benchmark-suite.json` runs `G3B-FIRMWARE`."""
+    from lceda_fabgate.benchmark import BenchmarkCaseSpec, run_vendor_benchmark
+    from lceda_fabgate.llm_reviewer import LlmConfig
+
+    cases_dir = Path(__file__).resolve().parent.parent / "cases"
+    spec = BenchmarkCaseSpec(
+        case_id="case3_fw_bench",
+        title="Case 3 with firmware_bad.yaml",
+        project_path=str(cases_dir / "case3_defect_injection" / "project"),
+        expected_release_verdict="RELEASE_BLOCKED",
+        firmware_path=str(cases_dir / "case3_defect_injection" / "firmware_bad.yaml"),
+    )
+    cfg = LlmConfig(vendor="deepseek", model="deepseek-chat", api_key="dummy-key")
+    res = run_vendor_benchmark(
+        cfg,
+        [spec],
+        http_post=lambda _url, _hdr, _body, _t: {
+            "choices": [{"message": {"content": '{"findings": []}'}}]
+        },
+    )
+    assert res.overall_pass is True
+    assert res.cases[0].p0_findings >= 4
+

@@ -21,7 +21,8 @@
       "datasheets_dir": "cases/case2_pwm_fan_v5_autofix/datasheets",
       "checklist_path": "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
       "stage3_config_path": "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
-      "cpl_path": "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv"
+      "cpl_path": "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+      "firmware_path": "cases/case2_pwm_fan_v5_autofix/firmware.yaml"
     },
     {
       "case_id": "case3_anomaly_injection",
@@ -33,6 +34,7 @@
       "stage3_config_path": "cases/case3_defect_injection/stage3-signoff.json",
       "gerber_dir": "cases/case3_defect_injection/gerber",
       "cpl_path": "cases/case3_defect_injection/cpl_raw.csv",
+      "firmware_path": "cases/case3_defect_injection/firmware_bad.yaml",
       "deviations_path": "cases/case3_defect_injection/deviations.json"
     }
   ]
