@@ -1,0 +1,56 @@
+# Authoritative ESPHome firmware configuration for Case 2 (XIAO ESP32-S3 PWM Fan Controller v5.0)
+esphome:
+  name: xiao-pwm-fan
+  friendly_name: "XIAO ESP32-S3 Smart PWM Fan"
+
+esp32:
+  board: seeed_xiao_esp32s3
+  framework:
+    type: esp-idf
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+i2c:
+  sda: GPIO5          # JX1.5 (D4) -> I2C_SDA
+  scl: GPIO6          # JX1.6 (D5) -> I2C_SCL
+  frequency: 100kHz
+
+switch:
+  - platform: gpio
+    id: fan_power_switch
+    pin: GPIO1        # JX1.1 (D0) -> FAN_PWR_EN (Q2 AO4409 high-side switch)
+
+output:
+  - platform: ledc
+    id: fan_pwm_out
+    pin:
+      number: GPIO2   # JX1.2 (D1) -> MCU_FAN_PWM (Q5 AO3400A open-drain inverter)
+      inverted: true
+    frequency: 25000 Hz
+
+sensor:
+  - platform: sht4x
+    address: 0x44     # U4 SHT40-AD1B-R2
+  - platform: adc
+    id: ntc_voltage
+    pin: GPIO9        # JX2.4 (D10) -> NTC_ADC
+    attenuation: 12db
+  - platform: pulse_meter
+    id: fan_rpm
+    pin:
+      number: GPIO4   # JX1.4 (D3) -> MCU_FAN_FG
+  - platform: rotary_encoder
+    id: ec11_encoder
+    pin_a: GPIO7      # JX2.2 (D8) -> EC11_A
+    pin_b: GPIO8      # JX2.3 (D9) -> EC11_B
+
+binary_sensor:
+  - platform: gpio
+    id: ec11_button
+    pin:
+      number: GPIO44  # JX2.1 (D7) -> EC11_SW
+
+display:
+  - platform: ssd1306_i2c
+    address: 0x3C     # J5 OLED I2C header

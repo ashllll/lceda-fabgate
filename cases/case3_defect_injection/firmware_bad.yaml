@@ -1,0 +1,23 @@
+# Intentional firmware-hardware misalignment fixture for Case 3 anomaly demonstration:
+# 1. FW-USB-PIN-01: hijacks ESP32-S3 native USB D- pin GPIO19 while USB_SERIAL_JTAG is active
+# 2. FW-I2C-ADDR-01: duplicate I2C slave address 0x48 collision (TMP102 vs ADS1115)
+# 3. FW-PIN-01: references unmapped GPIO35
+esp32:
+  board: seeed_xiao_esp32s3
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+switch:
+  - platform: gpio
+    id: usb_pin_conflict
+    pin: GPIO19
+  - platform: gpio
+    id: ghost_pin
+    pin: GPIO35
+
+sensor:
+  - platform: tmp102
+    address: 0x48
+  - platform: ads1115
+    address: 0x48

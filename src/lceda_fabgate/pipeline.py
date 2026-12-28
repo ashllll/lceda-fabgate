@@ -12,6 +12,7 @@ from .cli_runner import EdaCliRunner
 from .datasheet_gate import run_datasheet_gate
 from .eda_detector import detect_eda_client, probe_doctor
 from .elec_mech_gate import ZAxisStackupSpec, run_elec_mech_gate
+from .firmware_gate import run_firmware_gate
 from .llm_reviewer import LlmConfig, run_llm_stage3_review
 from .models import Deviation, FabGateReport, GateResult, LlmReviewRecord
 from .safe_autofix import apply_safe_autofix
@@ -83,6 +84,7 @@ def run_audit(
     gerber_dir: str | Path | None = None,
     cpl_path: str | Path | None = None,
     bom_path: str | Path | None = None,
+    firmware_path: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
@@ -160,6 +162,10 @@ def run_audit(
     )
     gates.append(g3)
 
+    # Optional Gate 3B: Hardware <-> Firmware Pin, I2C & Strapping Alignment Gate
+    if firmware_path:
+        gates.append(run_firmware_gate(snapshot, firmware_path))
+
     # Gate 4A: CAM Strict DFM & 4.1.140 Engine Gate
     deviations = load_deviations_file(deviations_path)
     g4_cam = run_cam_dfm_gate(snapshot=snapshot, gerber_dir=gerber_dir, deviations=deviations)
@@ -223,6 +229,7 @@ def run_autofix_pipeline(
     gerber_dir: str | Path | None = None,
     cpl_path: str | Path | None = None,
     bom_path: str | Path | None = None,
+    firmware_path: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
@@ -248,6 +255,7 @@ def run_autofix_pipeline(
         gerber_dir=gerber_dir,
         cpl_path=cpl_path,
         bom_path=bom_path,
+        firmware_path=firmware_path,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,
@@ -299,6 +307,7 @@ def run_autofix_pipeline(
         gerber_dir=after_gerber,
         cpl_path=after_cpl,
         bom_path=bom_path,
+        firmware_path=firmware_path,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,

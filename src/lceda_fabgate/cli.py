@@ -15,6 +15,7 @@ from .cli_runner import EdaCliRunner
 from .datasheet_gate import run_datasheet_gate
 from .eda_detector import detect_eda_client, probe_doctor
 from .elec_mech_gate import run_elec_mech_gate
+from .firmware_gate import run_firmware_gate
 from .llm_reviewer import VENDOR_PRESETS, LlmConfig, run_llm_stage3_review
 from .pipeline import load_deviations_file, run_audit, run_autofix_pipeline
 from .reporting import render_markdown_report, write_reports
@@ -81,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_s3.add_argument("--protocol", choices=["openai_compat", "anthropic", "gemini", "ollama"])
     p_s3.add_argument("--api-key", help="Optional API key (defaults to vendor env var)")
 
+    # Stage 3B: Hardware <-> Firmware alignment gate
+    p_fw = sub.add_parser("check-firmware", help="Verify hardware netlist against ESPHome YAML / C header / JSON pinmap")
+    p_fw.add_argument("project", help="Path to EasyEDA Pro project (.eprj3/.epro2/folder)")
+    p_fw.add_argument("--firmware", required=True, help="Path to ESPHome .yaml, C/C++ pin header (.h/.cpp), or .json pinmap")
+
     # Stage 4A: CAM DFM gate
     p_cam = sub.add_parser("check-cam", help="Run CAM strict DFM & 4.1.140 engine audit")
     p_cam.add_argument("target", help="Path to EasyEDA Pro project/PCB file OR Gerber directory")
@@ -105,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory or ZIP")
     p_audit.add_argument("--cpl", help="Optional raw CPL CSV/XLSX")
     p_audit.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
+    p_audit.add_argument("--firmware", help="Optional ESPHome YAML / C header / JSON pinmap for hardware-firmware parity")
     p_audit.add_argument("--deviations", help="Optional deviations JSON")
     p_audit.add_argument("--vendor", help="Optional LLM vendor for Stage 3 hybrid review")
     p_audit.add_argument("--model", help="Optional LLM model override")
@@ -130,6 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory or ZIP")
     p_fix.add_argument("--cpl", help="Optional raw CPL CSV/XLSX to purify into CPL_SMT_ONLY.{csv,xlsx}")
     p_fix.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
+    p_fix.add_argument("--firmware", help="Optional ESPHome YAML / C header / JSON pinmap for hardware-firmware parity")
     p_fix.add_argument("--deviations", help="Optional deviations JSON")
     p_fix.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout")
     p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
@@ -249,6 +257,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         _print_json({"gate": gate.to_dict(), "llm_review": llm_rec.to_dict() if llm_rec else None})
         return 0 if gate.status == "PASS" else 1
 
+    if args.command == "check-firmware":
+        snap = load_project(args.project)
+        gate = run_firmware_gate(snap, args.firmware)
+        _print_json(gate.to_dict())
+        return 0 if gate.status == "PASS" else 1
+
     if args.command == "check-cam":
         target = Path(args.target).resolve()
         deviations = load_deviations_file(args.deviations)
@@ -284,6 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             gerber_dir=args.gerber_dir,
             cpl_path=args.cpl,
             bom_path=args.bom,
+            firmware_path=args.firmware,
             deviations_path=args.deviations,
             llm_config=_build_llm_config(args),
             probe_eda=not args.no_probe,
@@ -311,6 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             gerber_dir=args.gerber_dir,
             cpl_path=args.cpl,
             bom_path=args.bom,
+            firmware_path=args.firmware,
             deviations_path=args.deviations,
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,
