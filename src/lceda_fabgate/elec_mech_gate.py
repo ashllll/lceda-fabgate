@@ -22,22 +22,64 @@ spots into deterministic, reproducible checks plus optional multi-vendor LLM rea
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .models import Finding, GateResult, LlmReviewRecord
-from .wal_parser import ComponentMeta, ProjectSnapshot
+from .wal_parser import MIL_TO_MM, ComponentMeta, ProjectSnapshot
 
 RAIL_CLAMP_ESD_TOKENS = ("USBLC6", "SRV05", "PRTR5V0", "SP0502", "TVS05")
 DUAL_SCHOTTKY_OR_TOKENS = ("BAT54C", "BAT54A", "BAT54", "BAS70-05", "RB521")
 BUCK_5V_TOKENS = ("TPS54202", "TPS54302", "MP2315", "MP1584", "SY8303", "LM2596")
 SCHOTTKY_TOKENS = ("SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "BAT54", "SL44")
+POWER_SCHOTTKY_TOKENS = ("SS54", "SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "SL44")
+DCDC_IC_TOKENS = ("TPS5528", "TPS54", "LM51", "LM25", "MP23", "MP15", "SGM62", "SY8", "MT36", "TPS61")
+UNIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?A\b", re.IGNORECASE)
+BIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?CA\b", re.IGNORECASE)
 PG_FAULT_NET_RE = re.compile(r"(?:^|_)(?:PG|PGOOD|POWER_?GOOD|FAULT|NFAULT|PG_STAT)(?:$|_)", re.IGNORECASE)
 EXT_VBUS_NET_RE = re.compile(r"(?:VBUS_?EXT|EXT_?VBUS|USB_?EXT_?5V|J\d+_?VBUS)", re.IGNORECASE)
 USB_VBUS_NET_RE = re.compile(r"(?:^|_)(?:VBUS|USB_?5V|USB_?VBUS)(?:$|_)", re.IGNORECASE)
+USB_SIGNAL_NET_RE = re.compile(r"(?:USB|VBUS|D\+|D-|_DP$|_DM$|_DN$)", re.IGNORECASE)
+MCU_EN_NET_RE = re.compile(r"(?:^|_)(?:XIAO_?EN|CHIP_?PU|MCU_?EN|NRST|ESP_?EN|EN)(?:$|_)", re.IGNORECASE)
+LOCAL_VCC_NET_RE = re.compile(r"(?:^|_)VCC(?:_|$)|INTVCC|DRVCC", re.IGNORECASE)
+RAW_BAT_CONN_RE = re.compile(r"^(?:J_?BAT|BT\d*|CN_?BAT)", re.IGNORECASE)
+
+
+@dataclass
+class KeepoutCorridorSpec:
+    """3D overmolded cable plug / mechanical keepout corridor in PCB world mm."""
+
+    name: str
+    x1_mm: float
+    y1_mm: float
+    x2_mm: float
+    y2_mm: float
+    allowed_designators: list[str] = field(default_factory=list)
+
+
+def _parse_resistance_ohms(text: str) -> float | None:
+    """Parse common resistor value strings (`2.2kΩ`, `100K`, `4K7`, `1M`, `100R`, `0R`)."""
+    raw = (text or "").strip().replace("Ω", "").replace("OHM", "").replace("ohm", "").strip()
+    if not raw:
+        return None
+    m_rk = re.match(r"^(\d+)([RrKkMm])(\d+)$", raw)
+    if m_rk:
+        mult = {"R": 1.0, "K": 1e3, "M": 1e6}[m_rk.group(2).upper()]
+        return float(f"{m_rk.group(1)}.{m_rk.group(3)}") * mult
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([RrKkMm]?)$", raw)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    if unit == "K":
+        return val * 1e3
+    if unit == "M":
+        return val * 1e6
+    return val
 
 
 @dataclass
@@ -245,7 +287,214 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
                 )
             )
 
+    # ELEC-05: External USB/cable connector exposing unisolated MCU EN/CHIP_PU (5P OTG Pin-4 GND hold-in-reset)
+    for c in comps:
+        des = c.designator
+        if not des.upper().startswith(("J", "CN", "USB")) or des.upper().startswith("JX"):
+            continue
+        cnets = comp_to_nets.get(des, set())
+        if not any(USB_SIGNAL_NET_RE.search(n) for n in cnets):
+            continue
+        for net in sorted(cnets):
+            if not MCU_EN_NET_RE.search(net):
+                continue
+            peers = net_to_comps.get(net, set()) - {des}
+            direct_mcu_or_pogo = [
+                p for p in peers if p.upper().startswith(("U", "IC", "PG", "TP"))
+            ]
+            if direct_mcu_or_pogo:
+                findings.append(
+                    Finding(
+                        rule_id="ELEC-05",
+                        severity="P0",
+                        category="electrical_reset_isolation",
+                        message=(
+                            f"External USB connector {des} exposes MCU enable/reset net '{net}' directly to "
+                            f"{sorted(direct_mcu_or_pogo)} without series >=1kΩ resistor isolation "
+                            "(standard 5P OTG cable shorts Pin 4 ID=GND and holds MCU permanently in reset)."
+                        ),
+                        location=c.source_file,
+                        designator=des,
+                        net=net,
+                        evidence={"connected_targets": sorted(direct_mcu_or_pogo)},
+                    )
+                )
+
+    # ELEC-06: Unidirectional TVS directly across raw battery input connector without series P-MOS
+    gnd_like = {"GND", "PGND", "AGND", "BAT_NEG", "BAT-", "B-"}
+    for c in comps:
+        if not RAW_BAT_CONN_RE.match(c.designator or ""):
+            continue
+        pos_nets = [n for n in comp_to_nets.get(c.designator, set()) if n.upper() not in gnd_like]
+        for pnet in sorted(pos_nets):
+            peers = net_to_comps.get(pnet, set()) - {c.designator}
+            has_series_mos = any(p.upper().startswith("Q") for p in peers)
+            if has_series_mos:
+                continue
+            for peer in sorted(peers):
+                pc = comp_by_des.get(peer)
+                if pc is None:
+                    continue
+                ptxt = _comp_text(pc)
+                if UNIDIR_TVS_RE.search(ptxt) and not BIDIR_TVS_RE.search(ptxt):
+                    findings.append(
+                        Finding(
+                            rule_id="ELEC-06",
+                            severity="P0",
+                            category="electrical_reverse_polarity",
+                            message=(
+                                f"Unidirectional TVS {peer} ({pc.manufacturer_part or pc.value}) sits directly on raw "
+                                f"battery connector {c.designator} net '{pnet}' without series P-MOS reverse protection "
+                                "(reverse battery forward-conducts TVS to -0.8..-1.5V, shorting cell & exceeding -0.3V abs-max)."
+                            ),
+                            location=pc.source_file,
+                            designator=peer,
+                            net=pnet,
+                        )
+                    )
+
+    # ELEC-07: DC-DC internal gate-drive VCC/INTVCC bypass capacitor returning to AGND instead of PGND/GND
+    for c in comps:
+        if not any(tok in _comp_text(c) for tok in DCDC_IC_TOKENS):
+            continue
+        ic_nets = comp_to_nets.get(c.designator, set())
+        vcc_nets = [n for n in ic_nets if LOCAL_VCC_NET_RE.search(n)]
+        for vnet in sorted(vcc_nets):
+            for cap_des in sorted(net_to_comps.get(vnet, set())):
+                if not cap_des.upper().startswith("C"):
+                    continue
+                cap_other = comp_to_nets.get(cap_des, set()) - {vnet}
+                if any(on.upper() == "AGND" for on in cap_other):
+                    findings.append(
+                        Finding(
+                            rule_id="ELEC-07",
+                            severity="P0",
+                            category="electrical_power_return",
+                            message=(
+                                f"DC-DC {c.designator} internal gate-drive rail '{vnet}' bypass capacitor {cap_des} "
+                                "returns to 'AGND' instead of 'PGND'/'GND' (injects 1-2A gate-drive pulses into analog FB reference)."
+                            ),
+                            location=c.source_file,
+                            designator=cap_des,
+                            net=vnet,
+                            evidence={"dcdc_ic": c.designator, "cap_return_nets": sorted(cap_other)},
+                        )
+                    )
+
+    # ELEC-09: Power Schottky OR-ing into MOSFET gate/control node with high-Z (>=22kΩ) pull-down
+    pwr_schottkys = {c.designator for c in comps if any(tok in _comp_text(c) for tok in POWER_SCHOTTKY_TOKENS)}
+    for d_des in sorted(pwr_schottkys):
+        for net in sorted(comp_to_nets.get(d_des, set())):
+            if net.upper() in gnd_like:
+                continue
+            peers = net_to_comps.get(net, set())
+            mos_peers = sorted(p for p in peers if p.upper().startswith("Q"))
+            if not mos_peers:
+                continue
+            pulldown_ohms: list[tuple[str, float]] = []
+            for r_des in sorted(p for p in peers if p.upper().startswith("R")):
+                r_nets = comp_to_nets.get(r_des, set()) - {net}
+                if any(rn.upper() in gnd_like for rn in r_nets):
+                    rc = comp_by_des.get(r_des)
+                    ohms = _parse_resistance_ohms(rc.value if rc else "")
+                    if ohms is not None:
+                        pulldown_ohms.append((r_des, ohms))
+            if pulldown_ohms and min(v for _, v in pulldown_ohms) >= 22_000.0:
+                min_r_des, min_r_val = min(pulldown_ohms, key=lambda kv: kv[1])
+                findings.append(
+                    Finding(
+                        rule_id="ELEC-09",
+                        severity="P0",
+                        category="electrical_leakage",
+                        message=(
+                            f"Power Schottky {d_des} shares MOSFET {mos_peers} control node '{net}' with high-Z "
+                            f"pull-down {min_r_des} ({min_r_val / 1000.0:.1f} kΩ >= 22 kΩ); 85°C reverse leakage "
+                            "(80-500 µA) lifts gate voltage and causes turn-off failure."
+                        ),
+                        designator=min_r_des,
+                        net=net,
+                        evidence={"schottky": d_des, "mosfets": mos_peers, "pulldown_ohms": min_r_val},
+                    )
+                )
+
     return findings, observations
+
+
+def _scan_mechanical_pitfalls(
+    snapshot: ProjectSnapshot,
+    corridors: list[KeepoutCorridorSpec],
+) -> list[Finding]:
+    """Check `MECH-02` narrow-pitch pogo diameter clearance and `MECH-03` 3D plug keepout corridors."""
+    findings: list[Finding] = []
+    pogos = [
+        c
+        for c in snapshot.pcb_components
+        if c.add_into_bom
+        and c.mount_type == "THT"
+        and (c.designator or "").upper().startswith(("TP", "PG"))
+        and c.x is not None
+        and c.y is not None
+    ]
+    pad_max_diam_by_des: dict[str, float] = defaultdict(float)
+    for pad in snapshot.placed_pads:
+        if pad.designator:
+            pad_max_diam_by_des[pad.designator] = max(
+                pad_max_diam_by_des[pad.designator],
+                pad.width_mm,
+                pad.height_mm,
+            )
+
+    for i in range(len(pogos)):
+        for j in range(i + 1, len(pogos)):
+            a, b = pogos[i], pogos[j]
+            pitch_mm = math.hypot((a.x - b.x) * MIL_TO_MM, (a.y - b.y) * MIL_TO_MM)  # type: ignore[operator]
+            if 0.01 < pitch_mm < 2.54:
+                da = pad_max_diam_by_des.get(a.designator, 0.0)
+                db = pad_max_diam_by_des.get(b.designator, 0.0)
+                clearance_mm = pitch_mm - 0.5 * (da + db)
+                if clearance_mm < 0.20:
+                    findings.append(
+                        Finding(
+                            rule_id="MECH-02",
+                            severity="P0",
+                            category="mechanical_pogo_pitch",
+                            message=(
+                                f"Narrow-pitch pogo pair {a.designator}/{b.designator} (pitch={pitch_mm:.3f} mm < 2.54 mm) "
+                                f"has oversized pad/flange diameter ({da:.2f}/{db:.2f} mm), leaving {clearance_mm:.3f} mm "
+                                "< 0.20 mm clearance (use <=Ø1.50 mm flangeless pogo)."
+                            ),
+                            designator=f"{a.designator},{b.designator}",
+                            evidence={"pitch_mm": round(pitch_mm, 3), "clearance_mm": round(clearance_mm, 3)},
+                        )
+                    )
+
+    for corr in corridors:
+        x_lo, x_hi = sorted((corr.x1_mm, corr.x2_mm))
+        y_lo, y_hi = sorted((corr.y1_mm, corr.y2_mm))
+        allowed = {d.upper() for d in corr.allowed_designators}
+        for c in snapshot.pcb_components:
+            if not c.add_into_bom or c.mount_type != "THT" or c.x is None or c.y is None:
+                continue
+            if (c.designator or "").upper() in allowed:
+                continue
+            cx_mm = c.x * MIL_TO_MM
+            cy_mm = c.y * MIL_TO_MM
+            if x_lo <= cx_mm <= x_hi and y_lo <= cy_mm <= y_hi:
+                findings.append(
+                    Finding(
+                        rule_id="MECH-03",
+                        severity="P0",
+                        category="mechanical_keepout_corridor",
+                        message=(
+                            f"Tall THT component {c.designator} at ({cx_mm:.2f}, {cy_mm:.2f}) mm obstructs "
+                            f"3D plug insertion corridor '{corr.name}' [{x_lo:.1f}..{x_hi:.1f}] × [{y_lo:.1f}..{y_hi:.1f}] mm."
+                        ),
+                        designator=c.designator,
+                        evidence={"corridor": corr.name, "x_mm": round(cx_mm, 2), "y_mm": round(cy_mm, 2)},
+                    )
+                )
+
+    return findings
 
 
 def run_elec_mech_gate(
@@ -268,6 +517,7 @@ def run_elec_mech_gate(
 
     # 2. Load optional Stage 3 config / sign-off file
     specs: list[ZAxisStackupSpec] = list(z_axis_specs or [])
+    corridors: list[KeepoutCorridorSpec] = []
     signoff_checked = 0
     signoff_unresolved = 0
 
@@ -275,6 +525,17 @@ def run_elec_mech_gate(
         cfg_p = Path(stage3_config_path).resolve()
         if cfg_p.is_file():
             raw = json.loads(cfg_p.read_text(encoding="utf-8"))
+            for item in raw.get("keepout_corridors", []) or []:
+                corridors.append(
+                    KeepoutCorridorSpec(
+                        name=str(item.get("name", "Keepout Corridor")),
+                        x1_mm=float(item["x1_mm"]),
+                        y1_mm=float(item["y1_mm"]),
+                        x2_mm=float(item["x2_mm"]),
+                        y2_mm=float(item["y2_mm"]),
+                        allowed_designators=[str(d) for d in (item.get("allowed_designators") or [])],
+                    )
+                )
             for item in raw.get("z_axis_stacks", []) or []:
                 specs.append(
                     ZAxisStackupSpec(
@@ -320,7 +581,8 @@ def run_elec_mech_gate(
                 )
             )
 
-    # 3. Deterministic Z-axis tolerance calculations
+    # 3. Deterministic Z-axis tolerance & mechanical corridor/pogo calculations
+    findings.extend(_scan_mechanical_pitfalls(snapshot, corridors))
     for spec in specs:
         ok, m, err_finding = evaluate_z_axis_stackup(spec)
         z_results.append({"name": spec.name, "ok": ok, **m})
