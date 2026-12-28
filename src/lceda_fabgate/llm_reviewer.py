@@ -213,10 +213,14 @@ def build_stage3_prompt(
     ]
 
     ref_snippets: list[str] = []
-    if references_dir:
-        rdir = Path(references_dir)
+    eff_ref_dir = (
+        Path(references_dir)
+        if references_dir is not None
+        else (Path(__file__).resolve().parent.parent.parent / "references")
+    )
+    if eff_ref_dir.is_dir():
         for name in ("pitfalls-electrical.md", "pitfalls-mechanical-smt.md"):
-            rf = rdir / name
+            rf = eff_ref_dir / name
             if rf.is_file():
                 ref_snippets.append(f"### {name}\n" + rf.read_text(encoding="utf-8")[:2500])
 

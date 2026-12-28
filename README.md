@@ -122,7 +122,7 @@ pytest -v
 |---|---|
 | [SKILL.md](SKILL.md) | 标准化 Agent Skill 主入口（渐进式按需加载） |
 | [references/](references/) | 电气（`pitfalls-electrical.md`）、CAM/DFM（`pitfalls-cam-dfm.md`）、机械与 SMT（`pitfalls-mechanical-smt.md`）反例库 |
-| [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（13 个模块 + 12 个 CLI 子命令） |
+| [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（15 个模块 + 12 个 CLI 子命令） |
 | [cases/](cases/) | 3 组随仓可运行测试案例与多模型统一评测套件 `benchmark-suite.json` |
 | [docs/](docs/) | 架构设计、立项目标逐项验收表、双板经验映射与多模型评测矩阵 |
 | [tests/](tests/) | 自动化单元测试与三案例端到端回归测试套件 |

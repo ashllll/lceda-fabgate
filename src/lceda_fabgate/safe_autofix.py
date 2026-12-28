@@ -25,6 +25,7 @@ from typing import Any
 
 from .cam_dfm_gate import PASTE_DISABLE_SENTINEL_MIL, POWER_NET_HINTS, _is_paste_disabled
 from .models import AutofixAction, AutofixSummary
+from .sch_gate import PLACEHOLDER_MPNS
 from .smt_filter import filter_cpl_to_smt_only
 from .wal_parser import (
     ComponentMeta,
@@ -121,7 +122,7 @@ def _fix_bom_value_splits(
         if not comp.add_into_bom or comp.mount_type == "DNP":
             continue
         key = (comp.supplier_part or comp.manufacturer_part).strip()
-        if key:
+        if key and key.upper() not in PLACEHOLDER_MPNS:
             groups[key].append(comp)
 
     doc_by_file = {d.source_file: d for d in sch_docs}
@@ -594,6 +595,7 @@ def apply_safe_autofix(
     source_path: str | Path,
     out_dir: str | Path,
     cpl_path: str | Path | None = None,
+    bom_path: str | Path | None = None,
 ) -> AutofixSummary:
     """Clone `source_path` into `<out_dir>/copy/` and apply whitelisted fixes only to the copy."""
     src_raw = Path(source_path).resolve()
@@ -643,8 +645,16 @@ def apply_safe_autofix(
 
     if cpl_path is not None:
         cpl_out = out_root / "CPL_SMT_ONLY.csv"
-        smt_res, _ = filter_cpl_to_smt_only(cpl_path, snapshot=snapshot, output_csv=cpl_out)
+        cpl_xlsx_out = out_root / "CPL_SMT_ONLY.xlsx"
+        smt_res, _ = filter_cpl_to_smt_only(
+            cpl_path,
+            snapshot=snapshot,
+            output_csv=cpl_out,
+            output_xlsx=cpl_xlsx_out,
+            bom_path=bom_path,
+        )
         generated_files.append(str(cpl_out).replace("\\", "/"))
+        generated_files.append(str(cpl_xlsx_out).replace("\\", "/"))
         if smt_res.excluded_rows:
             actions.append(
                 AutofixAction(

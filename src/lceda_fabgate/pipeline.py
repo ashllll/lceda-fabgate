@@ -82,10 +82,12 @@ def run_audit(
     manifest_path: str | Path | None = None,
     gerber_dir: str | Path | None = None,
     cpl_path: str | Path | None = None,
+    bom_path: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
     llm_config: LlmConfig | None = None,
+    llm_http_post: Any = None,
     references_dir: str | Path | None = None,
     probe_eda: bool = True,
     run_format_validate: bool = False,
@@ -145,6 +147,7 @@ def run_audit(
             llm_config,
             existing_gates=gates,
             references_dir=references_dir,
+            http_post=llm_http_post,
         )
         llm_records.append(llm_rec)
 
@@ -166,7 +169,12 @@ def run_audit(
 
     # Gate 4B: Pure-SMT CPL Audit
     if cpl_path:
-        _, g4_cpl = filter_cpl_to_smt_only(cpl_path, snapshot=snapshot, output_csv=None)
+        _, g4_cpl = filter_cpl_to_smt_only(
+            cpl_path,
+            snapshot=snapshot,
+            output_csv=None,
+            bom_path=bom_path,
+        )
         gates.append(g4_cpl)
     else:
         unverified.append("Raw CPL CSV not supplied; pure-SMT CPL contamination not audited.")
@@ -214,6 +222,7 @@ def run_autofix_pipeline(
     manifest_path: str | Path | None = None,
     gerber_dir: str | Path | None = None,
     cpl_path: str | Path | None = None,
+    bom_path: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
@@ -238,6 +247,7 @@ def run_autofix_pipeline(
         manifest_path=manifest_path,
         gerber_dir=gerber_dir,
         cpl_path=cpl_path,
+        bom_path=bom_path,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,
@@ -248,7 +258,12 @@ def run_autofix_pipeline(
         allow_pcb_auto_nets=allow_pcb_auto_nets,
     )
 
-    summary = apply_safe_autofix(project_path, out_dir=out_dir, cpl_path=cpl_path)
+    summary = apply_safe_autofix(
+        project_path,
+        out_dir=out_dir,
+        cpl_path=cpl_path,
+        bom_path=bom_path,
+    )
     summary.before_p0_count = before_report.total_p0_findings
 
     out_root = Path(out_dir).resolve()
@@ -283,6 +298,7 @@ def run_autofix_pipeline(
         manifest_path=manifest_path,
         gerber_dir=after_gerber,
         cpl_path=after_cpl,
+        bom_path=bom_path,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,

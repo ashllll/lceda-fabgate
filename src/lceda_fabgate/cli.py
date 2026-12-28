@@ -102,8 +102,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--manifest", help="Optional datasheets-manifest.json path")
     p_audit.add_argument("--checklist", help="Optional pre_fab/post_fab checklist JSON")
     p_audit.add_argument("--stage3-config", help="Optional stage3-signoff.json")
-    p_audit.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory")
-    p_audit.add_argument("--cpl", help="Optional raw CPL CSV")
+    p_audit.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory or ZIP")
+    p_audit.add_argument("--cpl", help="Optional raw CPL CSV/XLSX")
+    p_audit.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
     p_audit.add_argument("--deviations", help="Optional deviations JSON")
     p_audit.add_argument("--vendor", help="Optional LLM vendor for Stage 3 hybrid review")
     p_audit.add_argument("--model", help="Optional LLM model override")
@@ -126,8 +127,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--manifest", help="Optional datasheets-manifest.json path")
     p_fix.add_argument("--checklist", help="Optional pre_fab/post_fab checklist JSON")
     p_fix.add_argument("--stage3-config", help="Optional stage3-signoff.json")
-    p_fix.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory")
-    p_fix.add_argument("--cpl", help="Optional raw CPL CSV to purify into CPL_SMT_ONLY.csv")
+    p_fix.add_argument("--gerber-dir", help="Optional Gerber/Excellon CAM directory or ZIP")
+    p_fix.add_argument("--cpl", help="Optional raw CPL CSV/XLSX to purify into CPL_SMT_ONLY.{csv,xlsx}")
+    p_fix.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
     p_fix.add_argument("--deviations", help="Optional deviations JSON")
     p_fix.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout")
     p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
@@ -281,6 +283,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage3_config_path=args.stage3_config,
             gerber_dir=args.gerber_dir,
             cpl_path=args.cpl,
+            bom_path=args.bom,
             deviations_path=args.deviations,
             llm_config=_build_llm_config(args),
             probe_eda=not args.no_probe,
@@ -307,6 +310,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage3_config_path=args.stage3_config,
             gerber_dir=args.gerber_dir,
             cpl_path=args.cpl,
+            bom_path=args.bom,
             deviations_path=args.deviations,
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,

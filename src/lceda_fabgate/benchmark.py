@@ -121,15 +121,21 @@ def run_vendor_benchmark(
             cpl_path=spec.cpl_path,
             deviations_path=spec.deviations_path,
             stage3_config_path=spec.stage3_config_path,
+            llm_config=config,
+            llm_http_post=http_post,
+            references_dir=references_dir,
             probe_eda=False,
         )
-        snap = load_project(spec.project_path)
-        llm_findings, rec = run_llm_stage3_review(
-            snap,
-            config,
-            existing_gates=report.gates,
-            references_dir=references_dir,
-            http_post=http_post,
+        rec: LlmReviewRecord = (
+            report.llm_reviews[0]
+            if report.llm_reviews
+            else LlmReviewRecord(
+                vendor=vendor,
+                model=model,
+                protocol=protocol,
+                status="ERROR",
+                error="LLM review record missing",
+            )
         )
         verdict_ok = report.release_verdict == spec.expected_release_verdict
         llm_ok = rec.status == "OK"
@@ -148,7 +154,7 @@ def run_vendor_benchmark(
                 actual_verdict=report.release_verdict,
                 p0_findings=report.total_p0_findings,
                 llm_status=rec.status,
-                llm_findings_count=len(llm_findings),
+                llm_findings_count=rec.findings_count,
                 latency_ms=rec.latency_ms,
                 passed=passed,
                 notes=notes.strip(),

@@ -1067,6 +1067,16 @@ def run_cam_dfm_gate(
             g_findings, g_metrics = _audit_gerber_source(gpath, snapshot=snapshot)
             findings.extend(g_findings)
             metrics.update(g_metrics)
+        else:
+            findings.append(
+                Finding(
+                    rule_id="CAM-00-MISSING-GERBER",
+                    severity="P0",
+                    category="gerber_input",
+                    message=f"Specified Gerber directory or ZIP bundle does not exist or is invalid: {gpath}",
+                    location=str(gpath).replace("\\", "/"),
+                )
+            )
 
     has_p0 = any(f.severity == "P0" for f in findings)
     no_inputs = (snapshot is None or not snapshot.pcb_documents()) and not gerber_dir

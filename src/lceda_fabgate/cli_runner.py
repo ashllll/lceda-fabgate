@@ -42,6 +42,7 @@ class EdaCliRunner:
     def __init__(self, client: EdaClientInfo | None = None, timeout: int = 60) -> None:
         self.client = client or detect_eda_client()
         self.timeout = timeout
+        self.cleanup_warnings: list[str] = []
 
     @property
     def available(self) -> bool:
@@ -139,7 +140,10 @@ class EdaCliRunner:
         try:
             yield sid
         finally:
-            self.close_session(sid)
+            if not self.close_session(sid):
+                self.cleanup_warnings.append(
+                    f"Failed to cleanly close/destroy headless session '{sid}'."
+                )
 
     def invoke_js(
         self,
@@ -269,6 +273,7 @@ if (pcbs.length > 0) {
 return out;
 """.strip()
 
+        self.cleanup_warnings.clear()
         try:
             with self.headless_session(project_path) as sid:
                 val = self.invoke_js(sid, check_js, args={"repour": repour}, timeout_ms=120000)
@@ -364,12 +369,24 @@ return out;
                     )
                 )
 
+        observations: list[Finding] = [
+            Finding(
+                rule_id="CLI-CLEANUP-WARN",
+                severity="P1",
+                category="eda_cli_session",
+                message=w,
+                location=str(project_path).replace("\\", "/"),
+            )
+            for w in self.cleanup_warnings
+        ]
+
         return GateResult(
             gate_id="G5-COLD-REOPEN-DRC",
             title="Official Headless Cold-Reopen ERC/DRC Gate",
             status="FAIL" if findings else "PASS",
             hard_blocking=True,
             findings=findings,
+            observations=observations,
             metrics=val,
         )
 
@@ -407,6 +424,10 @@ const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
 await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000).catch(() => false);
 await eda.dmt_EditorControl.activateDocument(tabId).catch(() => false);
 await sleep(400);
+if (eda.pcb_PrimitivePour && typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
+  await eda.pcb_PrimitivePour.rebuildAllCopperRegions().catch(() => null);
+  await sleep(300);
+}
 
 const gerberF = await eda.pcb_ManufactureData.getGerberFile(
   baseName,
