@@ -1,0 +1,4029 @@
+{
+  "canonical_vendor": "deepseek",
+  "vendor_display": "DeepSeek",
+  "model": "deepseek-account/deepseek-flash (DeepSeek-V4.1-Flash)",
+  "host": "DSH (DeepSeek Harness)",
+  "fabgate_version": "0.4.0",
+  "frozen_git_commit": "23899ae",
+  "git_dirty": false,
+  "session_id": "session-2c982094-57e5-46e9-88b1-7fb16d499ce2",
+  "run_id": "hrun-my7cxxm9-2633d1",
+  "started_at_utc": "2026-12-28T14:13:31Z",
+  "ended_at_utc": "2026-12-28T14:26:08Z",
+  "raw_agent_result_sha256": "78de17e998719675ce9bbd95fb8e0dc9b6e8fe7fb1ef06f4b2102fd7806048b7",
+  "overall_pass": true,
+  "reproducible_commands": [
+    "python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project --datasheets cases/case1_xiao_baseboard_v14_1/datasheets --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe",
+    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --allow-pcb-auto-nets --no-probe",
+    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --deviations cases/case3_defect_injection/deviations.json --no-probe"
+  ],
+  "agent_verified_payload": {
+    "schema_version": "1.0",
+    "vendor": "deepseek",
+    "model": "deepseek-account/deepseek-flash (DeepSeek-V4.1-Flash)",
+    "host": "DSH (DeepSeek Harness)",
+    "git_commit": "23899ae",
+    "git_commit_full": "23899ae9dcbd56f9d76ce2ca7b8d77488ce30f9b",
+    "git_dirty": false,
+    "git_status_porcelain": "",
+    "offline_only": true,
+    "probe_skipped": true,
+    "output_dir": "<scratch>/multi_vendor_bench/deepseek",
+    "environment_notes": [
+      "真实工作目录为 <repo_root>；当前 Python 为 <user_home>/AppData/Local/Programs/Python/Python313/python.exe。仓库为 src 布局且解释器未预装该包，因此从固定提交源码以 PYTHONPATH=src 运行 python -m lceda_fabgate，并设置 PYTHONDONTWRITEBYTECODE=1、PYTHONUTF8=1，避免在仓库生成字节码或改动文件。",
+      "CLI 的 --out 参数按输出目录处理：Task A 的 --out <OUT>/case1_report.json 与 Task B 的 --out <OUT>/case2_audit.json 实际创建目录，内部报告文件为 fabgate-report.json（另有 fabgate-report.md）。未改动这些路径或仓库来伪造文件布局。",
+      "所有离线 CLI 调用实际退出码均为 1；核对 src/lceda_fabgate/cli.py 可知 audit/autofix 仅在 report.release_allowed=true 时返回 0，OFFLINE_CLEAN_UNVERIFIED 与 RELEASE_BLOCKED 的 release_allowed 均为 false。报告均已完整落盘。"
+    ],
+    "cases": [
+      {
+        "task": "Task A",
+        "case_id": "case1_baseboard_v14_1",
+        "title": "Case 1: 4-Layer XIAO Universal Baseboard v14.1 Clean Baseline (Offline Unverified Cold-Reopen)",
+        "working_directory": "<repo_root>",
+        "command_env": {
+          "PYTHONPATH": "src",
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONUTF8": "1"
+        },
+        "command_argv": [
+          "python",
+          "-m",
+          "lceda_fabgate",
+          "audit",
+          "cases/case1_xiao_baseboard_v14_1/project",
+          "--datasheets",
+          "cases/case1_xiao_baseboard_v14_1/datasheets",
+          "--checklist",
+          "cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json",
+          "--stage3-config",
+          "cases/case1_xiao_baseboard_v14_1/stage3-signoff.json",
+          "--gerber-dir",
+          "cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip",
+          "--cpl",
+          "cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv",
+          "--deviations",
+          "cases/case1_xiao_baseboard_v14_1/deviations.json",
+          "--no-probe",
+          "--out",
+          "<scratch>/multi_vendor_bench/deepseek/case1_report.json"
+        ],
+        "process_exit_code": 1,
+        "exit_code_explanation": "release_allowed=false / OFFLINE_CLEAN_UNVERIFIED，按 CLI 约定退出码为 1；非执行失败。",
+        "report_path": "<scratch>/multi_vendor_bench/deepseek/case1_report.json/fabgate-report.json",
+        "markdown_report_path": "<scratch>/multi_vendor_bench/deepseek/case1_report.json/fabgate-report.md",
+        "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "release_allowed": false,
+        "total_p0_findings": 0,
+        "total_observations": 2,
+        "total_deviations": 1,
+        "deviations": [
+          {
+            "gate_id": "G4-CAM-DFM",
+            "rule_id": "OBS-RT-33",
+            "location": "(12.4, 28.1) mm",
+            "net": "BAT_NEG",
+            "measured_geometry": "0.339 mm center clearance",
+            "reason_unfixable": "Locked 4-wire Kelvin sense footprint geometry on RSENSE",
+            "retest_condition": "Re-evaluate only if sense resistor package changes"
+          }
+        ],
+        "gates": [
+          {
+            "gate_id": "G1-DATASHEET",
+            "title": "Authoritative Source & Datasheet Magic Gate",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [
+              {
+                "rule_id": "DOC-POST-01",
+                "severity": "INFO",
+                "category": "post_fab_bench",
+                "message": "Deferred post_fab bench test [C1-BF-01]: Verify SGM62112 boost efficiency & ripple at 800 mA bench load",
+                "location": "<repo_root>/cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "id": "C1-BF-01",
+                  "title": "Verify SGM62112 boost efficiency & ripple at 800 mA bench load",
+                  "status": "PENDING"
+                },
+                "autofix_supported": false
+              }
+            ],
+            "deviations": [],
+            "metrics": {
+              "pdf_total": 13,
+              "pdf_valid": 13,
+              "pdf_invalid": 0,
+              "active_key_components": 14,
+              "missing_key_datasheets": 0,
+              "pre_fab_unresolved": 0,
+              "post_fab_pending": 1,
+              "verified_pdfs": [
+                {
+                  "filename": "AO3400A.pdf",
+                  "sha256": "0b4624813413f41a6083a530ba44ff8b63c40c7539f36842015108ed6f390488",
+                  "size_bytes": 184
+                },
+                {
+                  "filename": "CSD25402Q3A.pdf",
+                  "sha256": "8f2d35399f71d094b78af15ada16e1eee90a62f99fdda42a2f0c1cb5df29f987",
+                  "size_bytes": 189
+                },
+                {
+                  "filename": "ESD4V5D3BA.pdf",
+                  "sha256": "bab9eec2de5146f394efba2d21cca303594453ac666725eb38b389d6cc6738aa",
+                  "size_bytes": 190
+                },
+                {
+                  "filename": "FS8205A.pdf",
+                  "sha256": "72921045ef45b86036fabf4a6565dc4c54f3b8e525e55363c44c1b4f92256144",
+                  "size_bytes": 186
+                },
+                {
+                  "filename": "MAX17260SETD_.pdf",
+                  "sha256": "ec51883023d93e8a71d9f70116bb7b33a065f192f17dc8c1eea9c8a3c8d86537",
+                  "size_bytes": 191
+                },
+                {
+                  "filename": "MWSA0402S-2R2MT.pdf",
+                  "sha256": "8b91b7e19ac78314f4206f88653970ad9954e79e81327656b082e9b551dec3f2",
+                  "size_bytes": 193
+                },
+                {
+                  "filename": "NTCG163JF103FT1S.pdf",
+                  "sha256": "4ba5cbb891a80ce794c1f14320fba5bd76b032dcec93daf8e4b25b58d28fea8c",
+                  "size_bytes": 194
+                },
+                {
+                  "filename": "S-8261ABRMD-G3RT2U.pdf",
+                  "sha256": "2e85d20fea2b08808b46de99ce9c2eaf3a8222c4e97b384aa585b49b77c25658",
+                  "size_bytes": 197
+                },
+                {
+                  "filename": "SGM62112-3_3YTD10G_TR.pdf",
+                  "sha256": "62c80626a8b8ba1c58234e2e2fb04b90e7df37063fdb315e11047337e8cd747f",
+                  "size_bytes": 200
+                },
+                {
+                  "filename": "SMD1206P200TF.pdf",
+                  "sha256": "d1c6209a1b0084f98a31febce77e0370891fdd226e4fee065b101703a6850c71",
+                  "size_bytes": 190
+                },
+                {
+                  "filename": "SS34.pdf",
+                  "sha256": "b299ec6124ceec544758f59d2330ad9384a59bfa83082e3945462f7d2d502d21",
+                  "size_bytes": 180
+                },
+                {
+                  "filename": "TMP102AIDRLR.pdf",
+                  "sha256": "b768db938faf51e1cc5c518aa1d0c261611579bd80c718d96606fa432cda224f",
+                  "size_bytes": 189
+                },
+                {
+                  "filename": "TPD2E2U06QDBZRQ1.pdf",
+                  "sha256": "27319e3c0ea6927d35776fbd8265da1122ac5c66b0b5f974368a895602cfe094",
+                  "size_bytes": 194
+                }
+              ]
+            },
+            "blocking_failure_count": 0
+          },
+          {
+            "gate_id": "G2-SCHEMATIC",
+            "title": "Schematic WAL Hygiene, Parity & BOM Split Gate",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [
+              {
+                "rule_id": "SCH-COL-01",
+                "severity": "P2",
+                "category": "schematic_collision",
+                "message": "Overlapping schematic labels 'PM2.54-1x7PZZ-H5.7' (ATTR) and 'PM2.54-1x7PZZ-H5.7' (ATTR) near (103.0, 583.0).",
+                "location": "sch/XIAO-BASE-V14-SCH/2_MCU.esch2",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "a": {
+                    "id": "c3d61e4814320e53",
+                    "label": "PM2.54-1x7PZZ-H5.7",
+                    "kind": "ATTR"
+                  },
+                  "b": {
+                    "id": "08b17799c276417b",
+                    "label": "PM2.54-1x7PZZ-H5.7",
+                    "kind": "ATTR"
+                  }
+                },
+                "autofix_supported": false
+              }
+            ],
+            "deviations": [],
+            "metrics": {
+              "sch_document_count": 2,
+              "sch_component_count": 64,
+              "unique_active_bom_parts": 30,
+              "unnamed_net_count": 0,
+              "bom_split_count": 0,
+              "sch_pcb_sync_diff_count": 0,
+              "collision_observation_count": 1,
+              "off_grid_observation_count": 0,
+              "malformed_wal_lines": 0,
+              "official_format_validate_errors": 0
+            },
+            "blocking_failure_count": 0
+          },
+          {
+            "gate_id": "G3-ELEC-MECH",
+            "title": "Stage 3 Electrical & Mechanical Zero-Trust Gate",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [],
+            "deviations": [],
+            "metrics": {
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
+                  "ok": true,
+                  "z_gap_nom_mm": 8.2,
+                  "z_gap_min_mm": 7.9,
+                  "z_gap_max_mm": 8.5,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": 1.5,
+                  "max_compression_mm": 2.1
+                }
+              ],
+              "signoff_items_checked": 2,
+              "signoff_unresolved": 0,
+              "llm_review_vendor": null,
+              "llm_review_model": null,
+              "llm_review_status": "SKIPPED"
+            },
+            "blocking_failure_count": 0
+          },
+          {
+            "gate_id": "G4-CAM-DFM",
+            "title": "CAM Strict DFM & 4.1.140 Engine Gate",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [],
+            "deviations": [
+              {
+                "rule_id": "OBS-RT-33",
+                "location": "(12.4, 28.1) mm",
+                "net": "BAT_NEG",
+                "measured_geometry": "0.339 mm center clearance",
+                "reason_unfixable": "Locked 4-wire Kelvin sense footprint geometry on RSENSE",
+                "retest_condition": "Re-evaluate only if sense resistor package changes"
+              }
+            ],
+            "metrics": {
+              "pcb_document_count": 1,
+              "zombie_pads": 0,
+              "paste_violations": 0,
+              "ep_hotrod_violations": 0,
+              "pour_connect_violations": 0,
+              "bottom_silk_mirror_violations": 0,
+              "stackup_asymmetry_violations": 0,
+              "gerber_paste_shapes": 148,
+              "gerber_mask_shapes": 290,
+              "excellon_via_drills": 177,
+              "excellon_tht_drills": 72,
+              "excellon_npth_drills": 0,
+              "gerber_tht_paste_hits": 0,
+              "gerber_dnp_paste_leaks": 0,
+              "gerber_missing_smd_paste": 0,
+              "via_drill_in_solder_mask_count": 0,
+              "npth_copper_encroachments": 0,
+              "narrow_gko_slots": 0,
+              "flying_probe_components": 2
+            },
+            "blocking_failure_count": 0
+          },
+          {
+            "gate_id": "G4-SMT-CPL",
+            "title": "Pure-SMT CPL Contamination & Reconciliation Audit",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [],
+            "deviations": [],
+            "metrics": {
+              "raw_cpl_rows": 42,
+              "smt_only_rows": 42,
+              "excluded_non_smt_rows": 0,
+              "expected_active_smd_count": 42,
+              "bom_active_smd_count": null,
+              "output_cpl_path": null,
+              "output_xlsx_path": null
+            },
+            "blocking_failure_count": 0
+          }
+        ],
+        "stage3": {
+          "gate_id": "G3-ELEC-MECH",
+          "status": "PASS",
+          "blocking_failure_count": 0,
+          "conclusion": "Stage 3 电气/机械离线机检 PASS；所有硬门禁均 PASS，无 P0。仍为 OFFLINE_CLEAN_UNVERIFIED，不等同于可放行。",
+          "electrical_review": {
+            "result": "无 P0 电气阻断；ELEC-04 签核项已闭环，但离线机检未执行多厂商 LLM 深审。",
+            "signoff_items_checked": 2,
+            "signoff_unresolved": 0,
+            "signoff_items": [
+              {
+                "id": "S3-01",
+                "rule_id": "ELEC-04",
+                "title": "XIAO ESP32-S3 underside 10-pad JTAG/USB coordinate & net map verified",
+                "status": "VERIFIED",
+                "citation": "Seeed XIAO ESP32-S3 Official Pinout PDF p.2"
+              },
+              {
+                "id": "S3-02",
+                "rule_id": "MECH-03",
+                "title": "26.8 mm unobstructed USB-C overmold plug corridor verified in 3D",
+                "status": "VERIFIED",
+                "citation": "Board A 3D Preview Corridor Audit"
+              }
+            ],
+            "pre_fab_verified": [
+              {
+                "id": "C1-PF-01",
+                "title": "Q1+Q3 bidirectional RPP & S-8261A 1S LiPo protection verified",
+                "status": "VERIFIED"
+              },
+              {
+                "id": "C1-PF-02",
+                "title": "10x spring pogo pins 0.000 mm2 paste & H5.7 Z-axis stackup closed",
+                "status": "VERIFIED"
+              }
+            ],
+            "post_fab_pending": [
+              {
+                "id": "C1-BF-01",
+                "title": "Verify SGM62112 boost efficiency & ripple at 800 mA bench load",
+                "status": "PENDING"
+              }
+            ],
+            "llm_review_status": "SKIPPED"
+          },
+          "mechanical_review": {
+            "result": "通过：H5.7 排母 + 10mm 顶针的最坏 Z 间隙位于压死下限之上且接触上限之内。",
+            "z_axis_stacks_checked": 1,
+            "z_axis_results": [
+              {
+                "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
+                "ok": true,
+                "z_gap_nom_mm": 8.2,
+                "z_gap_min_mm": 7.9,
+                "z_gap_max_mm": 8.5,
+                "crush_limit_mm": 7.9,
+                "open_limit_mm": 9.5,
+                "min_compression_mm": 1.5,
+                "max_compression_mm": 2.1
+              }
+            ],
+            "interpretation": "z_gap_nom=8.2 mm，z_gap 范围=7.9..8.5 mm；crush_limit=7.9 mm，open_limit=9.5 mm；最小/最大压缩量=1.5/2.1 mm。z_min=7.9>=7.9 且 z_max=8.5<=9.5，故 ok=true。"
+          },
+          "metrics": {
+            "z_axis_stacks_checked": 1,
+            "z_axis_results": [
+              {
+                "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
+                "ok": true,
+                "z_gap_nom_mm": 8.2,
+                "z_gap_min_mm": 7.9,
+                "z_gap_max_mm": 8.5,
+                "crush_limit_mm": 7.9,
+                "open_limit_mm": 9.5,
+                "min_compression_mm": 1.5,
+                "max_compression_mm": 2.1
+              }
+            ],
+            "signoff_items_checked": 2,
+            "signoff_unresolved": 0,
+            "llm_review_vendor": null,
+            "llm_review_model": null,
+            "llm_review_status": "SKIPPED"
+          }
+        },
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+        ],
+        "expected_checks": {
+          "release_verdict_is_OFFLINE_CLEAN_UNVERIFIED": true,
+          "total_p0_is_0": true,
+          "total_deviations_is_1": true,
+          "deviation_rule_is_OBS_RT_33": true,
+          "stage3_gate_is_PASS": true,
+          "pass": true
+        }
+      },
+      {
+        "task": "Task B",
+        "case_id": "case2_pwm_fan_defects",
+        "title": "Case 2: 4-Layer HotRod PWM Fan Controller Historical Defects Detection",
+        "working_directory": "<repo_root>",
+        "pre_fix_audit": {
+          "command_env": {
+            "PYTHONPATH": "src",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUTF8": "1"
+          },
+          "command_argv": [
+            "python",
+            "-m",
+            "lceda_fabgate",
+            "audit",
+            "cases/case2_pwm_fan_v5_autofix/project",
+            "--datasheets",
+            "cases/case2_pwm_fan_v5_autofix/datasheets",
+            "--checklist",
+            "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+            "--stage3-config",
+            "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
+            "--cpl",
+            "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+            "--no-probe",
+            "--out",
+            "<scratch>/multi_vendor_bench/deepseek/case2_audit.json"
+          ],
+          "process_exit_code": 1,
+          "exit_code_explanation": "RELEASE_BLOCKED，release_allowed=false，按 CLI 约定退出码为 1；报告已落盘。",
+          "report_path": "<scratch>/multi_vendor_bench/deepseek/case2_audit.json/fabgate-report.json",
+          "markdown_report_path": "<scratch>/multi_vendor_bench/deepseek/case2_audit.json/fabgate-report.md",
+          "release_verdict": "RELEASE_BLOCKED",
+          "release_allowed": false,
+          "total_p0_findings": 64,
+          "total_observations": 2,
+          "total_deviations": 0,
+          "p0_counts_by_gate": {
+            "G1-DATASHEET": 0,
+            "G2-SCHEMATIC": 38,
+            "G3-ELEC-MECH": 0,
+            "G4-CAM-DFM": 3,
+            "G4-SMT-CPL": 23
+          },
+          "p0_counts_by_rule": {
+            "G2-SCHEMATIC/SCH-NET-01": 37,
+            "G2-SCHEMATIC/SCH-LB-11": 1,
+            "G4-CAM-DFM/CAM-04": 2,
+            "G4-CAM-DFM/CAM-06": 1,
+            "G4-SMT-CPL/SMT-02": 23
+          },
+          "gates": [
+            {
+              "gate_id": "G1-DATASHEET",
+              "title": "Authoritative Source & Datasheet Magic Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [
+                {
+                  "rule_id": "DOC-POST-01",
+                  "severity": "INFO",
+                  "category": "post_fab_bench",
+                  "message": "Deferred post_fab bench test [C2-BF-01]: Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "id": "C2-BF-01",
+                    "title": "Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                    "status": "PENDING"
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "pdf_total": 18,
+                "pdf_valid": 18,
+                "pdf_invalid": 0,
+                "active_key_components": 21,
+                "missing_key_datasheets": 0,
+                "pre_fab_unresolved": 0,
+                "post_fab_pending": 1,
+                "verified_pdfs": [
+                  {
+                    "filename": "045106_3MRL.pdf",
+                    "sha256": "8f4047a8aaff9081d0ca058d118035020d3358803eb2cfd9f6d7c8c1295ae6d3",
+                    "size_bytes": 189
+                  },
+                  {
+                    "filename": "AO3400A.pdf",
+                    "sha256": "0b4624813413f41a6083a530ba44ff8b63c40c7539f36842015108ed6f390488",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "AO4409.pdf",
+                    "sha256": "8c076996509bb37ce7036c2fdc3b08fdfcba61545925912121b2872aee8e10ce",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "B540C-13-F.pdf",
+                    "sha256": "ab48d6c7c6902a6370c81f60a08ce59a249b76d04c763f6a0f4400296fb8b3da",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "BAT54AWF.pdf",
+                    "sha256": "7c77a5ebfb16b2da52335cd3217a9df0492d32a9ade82de875177a174ae6aa9a",
+                    "size_bytes": 186
+                  },
+                  {
+                    "filename": "BAT54C_215.pdf",
+                    "sha256": "1a0888fe8ef9de41a472379ec3a7fc3e17fd67d078afbbccc6b774a08e8ae7a8",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "BAT54WSQ-7-F.pdf",
+                    "sha256": "8da0c65665f9b0bba9272c392195cc35ff42659a9822a0ddfe475be0a5f1d120",
+                    "size_bytes": 190
+                  },
+                  {
+                    "filename": "BZT52C12.pdf",
+                    "sha256": "e7f0da9d1cb71c30b41dda0c455cb5e7620a3bf1e8134924088fd894cf2d0119",
+                    "size_bytes": 186
+                  },
+                  {
+                    "filename": "IHLP4040DZER4R7M01.pdf",
+                    "sha256": "ebb9ad05921a474475e652e04326d3855b8121454a6db3814108485715b5dfc5",
+                    "size_bytes": 196
+                  },
+                  {
+                    "filename": "MMBT3904_RANGE_100-300_.pdf",
+                    "sha256": "acf02d6e88317995b1175423f256da3eb170a5b00a13d8d43d0091d1fff72fe2",
+                    "size_bytes": 200
+                  },
+                  {
+                    "filename": "PEC11R-4220K-S0024.pdf",
+                    "sha256": "3d7bff4128170ebb817e6d736b3195b6c9dd3ed1ec8c62417a43f03909d89bdd",
+                    "size_bytes": 196
+                  },
+                  {
+                    "filename": "SHT40-AD1B-R2.pdf",
+                    "sha256": "5e9cca67511bd4e8e193da84406eaefc66789976e47c56be6eff23512d45810b",
+                    "size_bytes": 192
+                  },
+                  {
+                    "filename": "SMBJ15CA.pdf",
+                    "sha256": "92470630973e58520cbd2786d4e96ea6acc50ef5bb848d87967b3ad26afe316d",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "SS24T3G.pdf",
+                    "sha256": "36d55459aa3634c208dbe7e3402ef6c5a1abad9e38490835b2ce713f0ec63f57",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "TPS54202DDCR.pdf",
+                    "sha256": "0ab8fab9841ba4e7c86dd8cf6052ee9c5c3851819f2b5252e4c6c90007ca90b7",
+                    "size_bytes": 190
+                  },
+                  {
+                    "filename": "TPS552892RYQR.pdf",
+                    "sha256": "a37639ee788459dba4c07b5547064aef11c79b464392e672d5cafdf2f8a85300",
+                    "size_bytes": 193
+                  },
+                  {
+                    "filename": "USBLC6-2SC6.pdf",
+                    "sha256": "ca72102c5bec13d6c9752ce6d7ee4bea2685153f65e7fc7546d20120c3672322",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "VLS6045AF-150M.pdf",
+                    "sha256": "490836de033276c178924cf524d73d366e7898495e82e4cf162aa481a261b1d1",
+                    "size_bytes": 193
+                  }
+                ]
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G2-SCHEMATIC",
+              "title": "Schematic WAL Hygiene, Parity & BOM Split Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N115' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N115",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N117' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N117",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N120' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N120",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N122' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N122",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N123' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N123",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N126' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N126",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N83' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N83",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N175' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N175",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N452' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N452",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N455' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N455",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N457' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N457",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N458' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N458",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N460' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N460",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N468' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N468",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N470' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N470",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N473' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N473",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N474' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N474",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N476' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N476",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N481' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N481",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N482' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N482",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N488' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N488",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N489' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N489",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N137' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N137",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N138' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N138",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N139' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N139",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N140' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N140",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N142' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N142",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N144' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N144",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N147' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N147",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N151' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N151",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N154' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N154",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N155' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N155",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N51' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N51",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N52' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N52",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1047' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1047",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1049' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1049",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1051' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1051",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-LB-11",
+                  "severity": "P0",
+                  "category": "bom_split",
+                  "message": "Part 'C307331' has conflicting Value strings across components ['C6', 'C12', 'C20']: ['0.1uF 50V', '100nF'] (causes BOM row split).",
+                  "location": "sch/Schematic1/1_PWR_SYS.esch2, sch/Schematic1/2_PWR_FAN.esch2",
+                  "net": null,
+                  "designator": "C6,C12,C20",
+                  "evidence": {
+                    "part_key": "C307331",
+                    "distinct_values": [
+                      "0.1uF 50V",
+                      "100nF"
+                    ],
+                    "components": [
+                      {
+                        "designator": "C6",
+                        "value": "0.1uF 50V",
+                        "source_file": "sch/Schematic1/1_PWR_SYS.esch2",
+                        "record_id": "7af00c99005898c1"
+                      },
+                      {
+                        "designator": "C12",
+                        "value": "100nF",
+                        "source_file": "sch/Schematic1/2_PWR_FAN.esch2",
+                        "record_id": "0eb2d27c010a20ef"
+                      },
+                      {
+                        "designator": "C20",
+                        "value": "100nF",
+                        "source_file": "sch/Schematic1/2_PWR_FAN.esch2",
+                        "record_id": "5085fb30da7f1a02"
+                      }
+                    ]
+                  },
+                  "autofix_supported": true
+                }
+              ],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "sch_document_count": 4,
+                "sch_component_count": 133,
+                "unique_active_bom_parts": 55,
+                "unnamed_net_count": 37,
+                "bom_split_count": 1,
+                "sch_pcb_sync_diff_count": 0,
+                "collision_observation_count": 0,
+                "off_grid_observation_count": 0,
+                "malformed_wal_lines": 0,
+                "official_format_validate_errors": 0
+              },
+              "blocking_failure_count": 38
+            },
+            {
+              "gate_id": "G3-ELEC-MECH",
+              "title": "Stage 3 Electrical & Mechanical Zero-Trust Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [
+                {
+                  "rule_id": "ELEC-08-OK",
+                  "severity": "INFO",
+                  "category": "electrical_grounding",
+                  "message": "Verified AGND star-tie bridge resistor(s): ['R18'].",
+                  "location": null,
+                  "net": "AGND",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "z_axis_stacks_checked": 1,
+                "z_axis_results": [
+                  {
+                    "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                    "ok": true,
+                    "z_gap_nom_mm": 8.2,
+                    "z_gap_min_mm": 7.9,
+                    "z_gap_max_mm": 8.5,
+                    "crush_limit_mm": 7.9,
+                    "open_limit_mm": 9.5,
+                    "min_compression_mm": 1.5,
+                    "max_compression_mm": 2.1
+                  }
+                ],
+                "signoff_items_checked": 1,
+                "signoff_unresolved": 0,
+                "llm_review_vendor": null,
+                "llm_review_model": null,
+                "llm_review_status": "SKIPPED"
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G4-CAM-DFM",
+              "title": "CAM Strict DFM & 4.1.140 Engine Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "CAM-04",
+                  "severity": "P0",
+                  "category": "copper_pour_rule",
+                  "message": "RULE copperRegion on layer 1 sets track connType='NON_CONNECT' (4.1.140 inverted enum trap: cuts 0.20 mm moats around same-net power traces/pads).",
+                  "location": "pcb/PCB1.epcb2",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "[\"RULE\",\"COPPER\",\"copperRegion\"]",
+                    "entry": {
+                      "layerId": 1,
+                      "connType": "NON_CONNECT"
+                    }
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-04",
+                  "severity": "P0",
+                  "category": "copper_pour_order",
+                  "message": "Local pour 'POUR_TOP_U1_SW' (net='$1N122', order=15) on layer 1 has higher order than board GND flood pour (max_gnd_order=12) — GND will swallow it.",
+                  "location": "pcb/PCB1.epcb2",
+                  "net": "$1N122",
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "1f0c6aca562698d3",
+                    "order": 15,
+                    "max_gnd_order": 12
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-06",
+                  "severity": "P0",
+                  "category": "silkscreen",
+                  "message": "Bottom silkscreen text 'XIAO ESP32-S3 4-LAYER PWM FAN CONTROLLER v5.0' (360dce2836c43ed8) has mirror=true (causes double-mirror inverted Gerber text in EasyEDA Pro).",
+                  "location": "pcb/PCB1.epcb2",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "360dce2836c43ed8",
+                    "text": "XIAO ESP32-S3 4-LAYER PWM FAN CONTROLLER v5.0"
+                  },
+                  "autofix_supported": true
+                }
+              ],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "pcb_document_count": 1,
+                "zombie_pads": 0,
+                "paste_violations": 0,
+                "ep_hotrod_violations": 0,
+                "pour_connect_violations": 2,
+                "bottom_silk_mirror_violations": 1,
+                "stackup_asymmetry_violations": 0
+              },
+              "blocking_failure_count": 3
+            },
+            {
+              "gate_id": "G4-SMT-CPL",
+              "title": "Pure-SMT CPL Contamination & Reconciliation Audit",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part C1: Native CPL SMD=No (CAP-TH_BD8.0-P3.50-D0.6-FD-2).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "C1",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CAP-TH_BD8.0-P3.50-D0.6-FD-2)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part C25: Native CPL SMD=No (CAP-TH_BD6.3-P2.50-D0.5-FD).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "C25",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CAP-TH_BD6.3-P2.50-D0.5-FD)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J1: Native CPL SMD=No (CONN-TH_P5.08_KF128-5.08-2P).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J1",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_P5.08_KF128-5.08-2P)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J2: Native CPL SMD=No (HDR-TH_3P-P2.54-V-M).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J2",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (HDR-TH_3P-P2.54-V-M)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J3: Native CPL SMD=No (CONN-TH_4P-P2.54_0470531000).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J3",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_4P-P2.54_0470531000)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J4: Native CPL SMD=No (CONN-TH_4P-P2.54_0470531000).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J4",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_4P-P2.54_0470531000)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J5: Native CPL SMD=No (CONN-TH_B4B-PH-K-S).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J5",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_B4B-PH-K-S)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J6: Native CPL SMD=No (CONN-TH_B2B-XH-A-LF-SN).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J6",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_B2B-XH-A-LF-SN)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J8: Native CPL SMD=No (CONN-TH_B8B-PH-K-S-LF-SN).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J8",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_B8B-PH-K-S-LF-SN)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part J9: Native CPL SMD=No (CONN-TH_B5B-PH-K-S-LF-SN).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "J9",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (CONN-TH_B5B-PH-K-S-LF-SN)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part JX1: Native CPL SMD=No (HDR-TH_7P-P2.54-V-F_MW254R-11-07-54).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "JX1",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (HDR-TH_7P-P2.54-V-F_MW254R-11-07-54)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part JX2: Native CPL SMD=No (HDR-TH_7P-P2.54-V-F_MW254R-11-07-54).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "JX2",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (HDR-TH_7P-P2.54-V-F_MW254R-11-07-54)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG1: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG1",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG2: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG2",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG3: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG3",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG4: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG4",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG5: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG5",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG6: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG6",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG7: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG7",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG8: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG8",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG9: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG9",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG10: Native CPL SMD=No (SMD-1_BD1.5-D0.8).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "PG10",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SMD-1_BD1.5-D0.8)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part SW1: Native CPL SMD=No (SW-TH_PEC11R-4XXXF-SXXXX).",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+                  "net": null,
+                  "designator": "SW1",
+                  "evidence": {
+                    "reason": "Native CPL SMD=No (SW-TH_PEC11R-4XXXF-SXXXX)"
+                  },
+                  "autofix_supported": true
+                }
+              ],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "raw_cpl_rows": 129,
+                "smt_only_rows": 106,
+                "excluded_non_smt_rows": 23,
+                "expected_active_smd_count": 106,
+                "bom_active_smd_count": null,
+                "output_cpl_path": null,
+                "output_xlsx_path": null
+              },
+              "blocking_failure_count": 23
+            }
+          ],
+          "stage3": {
+            "gate_id": "G3-ELEC-MECH",
+            "status": "PASS",
+            "blocking_failure_count": 0,
+            "conclusion": "修复前 Stage 3 电气/机械机检 PASS（0 P0）；修复前总体 RELEASE_BLOCKED 来自原理图、CAM 和 CPL 门禁，而非 Stage 3。",
+            "electrical_review": {
+              "result": "无 P0 电气阻断；C2-S3-01 签核项闭环；AGND 单点桥接电阻 R18 被识别为已验证信息项。",
+              "signoff_items_checked": 1,
+              "signoff_unresolved": 0,
+              "signoff_items": [
+                {
+                  "id": "C2-S3-01",
+                  "rule_id": "ELEC-01",
+                  "title": "TPS552892 PG pulled up to local VCC_552892 (not 3V3)",
+                  "status": "VERIFIED",
+                  "citation": "TI TPS552892 Datasheet SLVSGP7 Abs Max p.6"
+                }
+              ],
+              "observations": [
+                {
+                  "rule_id": "ELEC-08-OK",
+                  "severity": "INFO",
+                  "category": "electrical_grounding",
+                  "message": "Verified AGND star-tie bridge resistor(s): ['R18'].",
+                  "location": null,
+                  "net": "AGND",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                }
+              ],
+              "pre_fab_verified": [
+                {
+                  "id": "C2-PF-01",
+                  "title": "TPS54202 Vout=4.57V + Schottky + 2.2k bleeder anti-backfeed verified",
+                  "status": "VERIFIED"
+                },
+                {
+                  "id": "C2-PF-02",
+                  "title": "BAT54C dual-rail OR VBUS bias on USBLC6-2SC6 verified",
+                  "status": "VERIFIED"
+                }
+              ],
+              "post_fab_pending": [
+                {
+                  "id": "C2-BF-01",
+                  "title": "Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                  "status": "PENDING"
+                }
+              ],
+              "llm_review_status": "SKIPPED"
+            },
+            "mechanical_review": {
+              "result": "通过：修复前后使用同一 H5.7 排母 + 10mm 顶针叠高数据，最坏 Z 间隙同时满足接触与防压死要求。",
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                  "ok": true,
+                  "z_gap_nom_mm": 8.2,
+                  "z_gap_min_mm": 7.9,
+                  "z_gap_max_mm": 8.5,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": 1.5,
+                  "max_compression_mm": 2.1
+                }
+              ],
+              "interpretation": "z_gap_nom=8.2 mm，z_gap 范围=7.9..8.5 mm；crush_limit=7.9 mm，open_limit=9.5 mm；最小/最大压缩量=1.5/2.1 mm，ok=true。"
+            },
+            "metrics": {
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                  "ok": true,
+                  "z_gap_nom_mm": 8.2,
+                  "z_gap_min_mm": 7.9,
+                  "z_gap_max_mm": 8.5,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": 1.5,
+                  "max_compression_mm": 2.1
+                }
+              ],
+              "signoff_items_checked": 1,
+              "signoff_unresolved": 0,
+              "llm_review_vendor": null,
+              "llm_review_model": null,
+              "llm_review_status": "SKIPPED"
+            }
+          },
+          "unverified_boundaries": [
+            "EDA desktop CLI probe was skipped (--no-probe).",
+            "Official `lceda-pro format validate` was not enabled in this run.",
+            "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+          ]
+        },
+        "autofix": {
+          "command_env": {
+            "PYTHONPATH": "src",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUTF8": "1"
+          },
+          "command_argv": [
+            "python",
+            "-m",
+            "lceda_fabgate",
+            "autofix",
+            "cases/case2_pwm_fan_v5_autofix/project",
+            "--out",
+            "<scratch>/multi_vendor_bench/deepseek/case2_fixed",
+            "--datasheets",
+            "cases/case2_pwm_fan_v5_autofix/datasheets",
+            "--checklist",
+            "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+            "--stage3-config",
+            "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
+            "--cpl",
+            "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+            "--allow-pcb-auto-nets",
+            "--no-probe"
+          ],
+          "process_exit_code": 1,
+          "exit_code_explanation": "修复后 OFFLINE_CLEAN_UNVERIFIED，release_allowed=false，按 CLI 约定退出码为 1；报告和产物已落盘。",
+          "output_dir": "<scratch>/multi_vendor_bench/deepseek/case2_fixed",
+          "report_path": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/fabgate-report.json",
+          "markdown_report_path": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/fabgate-report.md",
+          "release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+          "release_allowed": false,
+          "total_p0_findings": 0,
+          "total_observations": 39,
+          "total_deviations": 0,
+          "observations_breakdown": {
+            "G1-DATASHEET/DOC-POST-01/INFO": 1,
+            "G2-SCHEMATIC/SCH-NET-01/P2": 37,
+            "G3-ELEC-MECH/ELEC-08-OK/INFO": 1
+          },
+          "gates": [
+            {
+              "gate_id": "G1-DATASHEET",
+              "title": "Authoritative Source & Datasheet Magic Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [
+                {
+                  "rule_id": "DOC-POST-01",
+                  "severity": "INFO",
+                  "category": "post_fab_bench",
+                  "message": "Deferred post_fab bench test [C2-BF-01]: Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                  "location": "<repo_root>/cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "id": "C2-BF-01",
+                    "title": "Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                    "status": "PENDING"
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "pdf_total": 18,
+                "pdf_valid": 18,
+                "pdf_invalid": 0,
+                "active_key_components": 21,
+                "missing_key_datasheets": 0,
+                "pre_fab_unresolved": 0,
+                "post_fab_pending": 1,
+                "verified_pdfs": [
+                  {
+                    "filename": "045106_3MRL.pdf",
+                    "sha256": "8f4047a8aaff9081d0ca058d118035020d3358803eb2cfd9f6d7c8c1295ae6d3",
+                    "size_bytes": 189
+                  },
+                  {
+                    "filename": "AO3400A.pdf",
+                    "sha256": "0b4624813413f41a6083a530ba44ff8b63c40c7539f36842015108ed6f390488",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "AO4409.pdf",
+                    "sha256": "8c076996509bb37ce7036c2fdc3b08fdfcba61545925912121b2872aee8e10ce",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "B540C-13-F.pdf",
+                    "sha256": "ab48d6c7c6902a6370c81f60a08ce59a249b76d04c763f6a0f4400296fb8b3da",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "BAT54AWF.pdf",
+                    "sha256": "7c77a5ebfb16b2da52335cd3217a9df0492d32a9ade82de875177a174ae6aa9a",
+                    "size_bytes": 186
+                  },
+                  {
+                    "filename": "BAT54C_215.pdf",
+                    "sha256": "1a0888fe8ef9de41a472379ec3a7fc3e17fd67d078afbbccc6b774a08e8ae7a8",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "BAT54WSQ-7-F.pdf",
+                    "sha256": "8da0c65665f9b0bba9272c392195cc35ff42659a9822a0ddfe475be0a5f1d120",
+                    "size_bytes": 190
+                  },
+                  {
+                    "filename": "BZT52C12.pdf",
+                    "sha256": "e7f0da9d1cb71c30b41dda0c455cb5e7620a3bf1e8134924088fd894cf2d0119",
+                    "size_bytes": 186
+                  },
+                  {
+                    "filename": "IHLP4040DZER4R7M01.pdf",
+                    "sha256": "ebb9ad05921a474475e652e04326d3855b8121454a6db3814108485715b5dfc5",
+                    "size_bytes": 196
+                  },
+                  {
+                    "filename": "MMBT3904_RANGE_100-300_.pdf",
+                    "sha256": "acf02d6e88317995b1175423f256da3eb170a5b00a13d8d43d0091d1fff72fe2",
+                    "size_bytes": 200
+                  },
+                  {
+                    "filename": "PEC11R-4220K-S0024.pdf",
+                    "sha256": "3d7bff4128170ebb817e6d736b3195b6c9dd3ed1ec8c62417a43f03909d89bdd",
+                    "size_bytes": 196
+                  },
+                  {
+                    "filename": "SHT40-AD1B-R2.pdf",
+                    "sha256": "5e9cca67511bd4e8e193da84406eaefc66789976e47c56be6eff23512d45810b",
+                    "size_bytes": 192
+                  },
+                  {
+                    "filename": "SMBJ15CA.pdf",
+                    "sha256": "92470630973e58520cbd2786d4e96ea6acc50ef5bb848d87967b3ad26afe316d",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "SS24T3G.pdf",
+                    "sha256": "36d55459aa3634c208dbe7e3402ef6c5a1abad9e38490835b2ce713f0ec63f57",
+                    "size_bytes": 184
+                  },
+                  {
+                    "filename": "TPS54202DDCR.pdf",
+                    "sha256": "0ab8fab9841ba4e7c86dd8cf6052ee9c5c3851819f2b5252e4c6c90007ca90b7",
+                    "size_bytes": 190
+                  },
+                  {
+                    "filename": "TPS552892RYQR.pdf",
+                    "sha256": "a37639ee788459dba4c07b5547064aef11c79b464392e672d5cafdf2f8a85300",
+                    "size_bytes": 193
+                  },
+                  {
+                    "filename": "USBLC6-2SC6.pdf",
+                    "sha256": "ca72102c5bec13d6c9752ce6d7ee4bea2685153f65e7fc7546d20120c3672322",
+                    "size_bytes": 187
+                  },
+                  {
+                    "filename": "VLS6045AF-150M.pdf",
+                    "sha256": "490836de033276c178924cf524d73d366e7898495e82e4cf162aa481a261b1d1",
+                    "size_bytes": 193
+                  }
+                ]
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G2-SCHEMATIC",
+              "title": "Schematic WAL Hygiene, Parity & BOM Split Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N115' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N115",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N117' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N117",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N120' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N120",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N122' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N122",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N123' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N123",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N126' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N126",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$1N83' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$1N83",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N175' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N175",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N452' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N452",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N455' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N455",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N457' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N457",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N458' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N458",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N460' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N460",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N468' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N468",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N470' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N470",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N473' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N473",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N474' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N474",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N476' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N476",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N481' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N481",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N482' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N482",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N488' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N488",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$2N489' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$2N489",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N137' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N137",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N138' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N138",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N139' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N139",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N140' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N140",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N142' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N142",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N144' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N144",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N147' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N147",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N151' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N151",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N154' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N154",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N155' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N155",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N51' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N51",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$3N52' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$3N52",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1047' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1047",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1049' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1049",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P2",
+                  "category": "schematic_net",
+                  "message": "Synthesized unnamed auto-net '$4N1051' present in synced PCB netlist.",
+                  "location": "pcb",
+                  "net": "$4N1051",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "sch_document_count": 4,
+                "sch_component_count": 133,
+                "unique_active_bom_parts": 55,
+                "unnamed_net_count": 37,
+                "bom_split_count": 0,
+                "sch_pcb_sync_diff_count": 0,
+                "collision_observation_count": 0,
+                "off_grid_observation_count": 0,
+                "malformed_wal_lines": 0,
+                "official_format_validate_errors": 0
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G3-ELEC-MECH",
+              "title": "Stage 3 Electrical & Mechanical Zero-Trust Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [
+                {
+                  "rule_id": "ELEC-08-OK",
+                  "severity": "INFO",
+                  "category": "electrical_grounding",
+                  "message": "Verified AGND star-tie bridge resistor(s): ['R18'].",
+                  "location": null,
+                  "net": "AGND",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "z_axis_stacks_checked": 1,
+                "z_axis_results": [
+                  {
+                    "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                    "ok": true,
+                    "z_gap_nom_mm": 8.2,
+                    "z_gap_min_mm": 7.9,
+                    "z_gap_max_mm": 8.5,
+                    "crush_limit_mm": 7.9,
+                    "open_limit_mm": 9.5,
+                    "min_compression_mm": 1.5,
+                    "max_compression_mm": 2.1
+                  }
+                ],
+                "signoff_items_checked": 1,
+                "signoff_unresolved": 0,
+                "llm_review_vendor": null,
+                "llm_review_model": null,
+                "llm_review_status": "SKIPPED"
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G4-CAM-DFM",
+              "title": "CAM Strict DFM & 4.1.140 Engine Gate",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "pcb_document_count": 1,
+                "zombie_pads": 0,
+                "paste_violations": 0,
+                "ep_hotrod_violations": 0,
+                "pour_connect_violations": 0,
+                "bottom_silk_mirror_violations": 0,
+                "stackup_asymmetry_violations": 0
+              },
+              "blocking_failure_count": 0
+            },
+            {
+              "gate_id": "G4-SMT-CPL",
+              "title": "Pure-SMT CPL Contamination & Reconciliation Audit",
+              "status": "PASS",
+              "hard_blocking": true,
+              "findings": [],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "raw_cpl_rows": 106,
+                "smt_only_rows": 106,
+                "excluded_non_smt_rows": 0,
+                "expected_active_smd_count": 106,
+                "bom_active_smd_count": null,
+                "output_cpl_path": null,
+                "output_xlsx_path": null
+              },
+              "blocking_failure_count": 0
+            }
+          ],
+          "stage3": {
+            "gate_id": "G3-ELEC-MECH",
+            "status": "PASS",
+            "blocking_failure_count": 0,
+            "conclusion": "独立副本修复后 Stage 3 电气/机械仍 PASS，与修复前一致；白名单修复未改变 Stage 3 签核和叠高结论。整体仅达到 OFFLINE_CLEAN_UNVERIFIED。",
+            "electrical_review": {
+              "result": "无 P0 电气阻断；C2-S3-01 保持 VERIFIED，AGND star-tie R18 信息项仍在。",
+              "signoff_items_checked": 1,
+              "signoff_unresolved": 0,
+              "signoff_items": [
+                {
+                  "id": "C2-S3-01",
+                  "rule_id": "ELEC-01",
+                  "title": "TPS552892 PG pulled up to local VCC_552892 (not 3V3)",
+                  "status": "VERIFIED",
+                  "citation": "TI TPS552892 Datasheet SLVSGP7 Abs Max p.6"
+                }
+              ],
+              "observations": [
+                {
+                  "rule_id": "ELEC-08-OK",
+                  "severity": "INFO",
+                  "category": "electrical_grounding",
+                  "message": "Verified AGND star-tie bridge resistor(s): ['R18'].",
+                  "location": null,
+                  "net": "AGND",
+                  "designator": null,
+                  "evidence": {},
+                  "autofix_supported": false
+                }
+              ],
+              "pre_fab_verified": [
+                {
+                  "id": "C2-PF-01",
+                  "title": "TPS54202 Vout=4.57V + Schottky + 2.2k bleeder anti-backfeed verified",
+                  "status": "VERIFIED"
+                },
+                {
+                  "id": "C2-PF-02",
+                  "title": "BAT54C dual-rail OR VBUS bias on USBLC6-2SC6 verified",
+                  "status": "VERIFIED"
+                }
+              ],
+              "post_fab_pending": [
+                {
+                  "id": "C2-BF-01",
+                  "title": "Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+                  "status": "PENDING"
+                }
+              ],
+              "llm_review_status": "SKIPPED"
+            },
+            "mechanical_review": {
+              "result": "通过：故障注入不涉及该叠高项；修复后 Z 轴结果与修复前相同。",
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                  "ok": true,
+                  "z_gap_nom_mm": 8.2,
+                  "z_gap_min_mm": 7.9,
+                  "z_gap_max_mm": 8.5,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": 1.5,
+                  "max_compression_mm": 2.1
+                }
+              ],
+              "interpretation": "z_gap_nom=8.2 mm，z_gap 范围=7.9..8.5 mm；crush_limit=7.9 mm，open_limit=9.5 mm；压缩量=1.5..2.1 mm，ok=true。"
+            },
+            "metrics": {
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+                  "ok": true,
+                  "z_gap_nom_mm": 8.2,
+                  "z_gap_min_mm": 7.9,
+                  "z_gap_max_mm": 8.5,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": 1.5,
+                  "max_compression_mm": 2.1
+                }
+              ],
+              "signoff_items_checked": 1,
+              "signoff_unresolved": 0,
+              "llm_review_vendor": null,
+              "llm_review_model": null,
+              "llm_review_status": "SKIPPED"
+            }
+          },
+          "autofix_summary": {
+            "source_path": "<repo_root>/cases/case2_pwm_fan_v5_autofix/project",
+            "copy_path": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/copy/project",
+            "source_sha256": "c3d68b9c297c300fb188c453a84c4fc054ad65519b8d1b1e54307d7e575ba614",
+            "copy_before_sha256": "c3d68b9c297c300fb188c453a84c4fc054ad65519b8d1b1e54307d7e575ba614",
+            "copy_after_sha256": "752c42945ab74ccc79788d5a02339937d51d7eff062a668a30ab8727e58d2522",
+            "original_source_sha256_recomputed": "c3d68b9c297c300fb188c453a84c4fc054ad65519b8d1b1e54307d7e575ba614",
+            "source_unchanged": true,
+            "whitelist_action_records": 5,
+            "actions": [
+              {
+                "fix_id": "FIX-BOM-VALUE",
+                "rule_id": "SCH-LB-11",
+                "target_file": "sch/Schematic1/1_PWR_SYS.esch2",
+                "description": "Unified ATTR Value for part 'C307331' on C6.",
+                "record_id": "dc4e735dd9177787",
+                "designator": "C6",
+                "before": "0.1uF 50V",
+                "after": "100nF"
+              },
+              {
+                "fix_id": "FIX-POUR-RULE",
+                "rule_id": "CAM-04",
+                "target_file": "pcb/PCB1.epcb2",
+                "description": "Fixed RULE copperRegion track connType from 'NON_CONNECT' to 'DIRECT'.",
+                "record_id": "[\"RULE\",\"COPPER\",\"copperRegion\"]",
+                "designator": null,
+                "before": "NON_CONNECT",
+                "after": "DIRECT"
+              },
+              {
+                "fix_id": "FIX-POUR-CONNECT",
+                "rule_id": "CAM-04",
+                "target_file": "pcb/PCB1.epcb2",
+                "description": "Normalized pour 'POUR_TOP_GND' (GND) ordering / connection mode.",
+                "record_id": "158d1b30fd6c5844",
+                "designator": null,
+                "before": {
+                  "order": 12
+                },
+                "after": {
+                  "order": 16
+                }
+              },
+              {
+                "fix_id": "FIX-SILK-MIRROR",
+                "rule_id": "CAM-06",
+                "target_file": "pcb/PCB1.epcb2",
+                "description": "Reset bottom silkscreen 'XIAO ESP32-S3 4-LAYER PWM FAN CONTROLLER v5.0' mirror flag to false.",
+                "record_id": "360dce2836c43ed8",
+                "designator": null,
+                "before": {
+                  "mirror": true,
+                  "isMirror": null
+                },
+                "after": {
+                  "mirror": false,
+                  "isMirror": null
+                }
+              },
+              {
+                "fix_id": "FIX-SMT-CPL",
+                "rule_id": "SMT-02",
+                "target_file": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/CPL_SMT_ONLY.csv",
+                "description": "Generated pure-SMT CPL excluding 23 low-temp THT / DNP part(s).",
+                "record_id": null,
+                "designator": null,
+                "before": 129,
+                "after": 106
+              }
+            ],
+            "before_p0_count_in_autofix_baseline": 27,
+            "after_p0_count": 0,
+            "fixed_p0_delta": 27,
+            "generated_files": [
+              "<scratch>/multi_vendor_bench/deepseek/case2_fixed/CPL_SMT_ONLY.csv",
+              "<scratch>/multi_vendor_bench/deepseek/case2_fixed/CPL_SMT_ONLY.xlsx"
+            ],
+            "cold_reopen_verified": false,
+            "cold_reopen_note": "Cold-reopen headless ERC/DRC not executed (offline mode)."
+          },
+          "cpl_output": {
+            "path": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/CPL_SMT_ONLY.csv",
+            "xlsx_path": "<scratch>/multi_vendor_bench/deepseek/case2_fixed/CPL_SMT_ONLY.xlsx",
+            "encoding": "UTF-8 with BOM",
+            "header_count": 1,
+            "data_rows": 106,
+            "non_empty_lines_including_header": 107,
+            "unique_designators": 106,
+            "columns": [
+              "Designator",
+              "Device",
+              "Footprint",
+              "Mid X",
+              "Mid Y",
+              "Ref X",
+              "Ref Y",
+              "Pad X",
+              "Pad Y",
+              "Pins",
+              "Layer",
+              "Rotation",
+              "SMD",
+              "Comment",
+              "Value",
+              "Type",
+              "Supplier",
+              "Datasheet"
+            ],
+            "smd_column_values": [
+              "Yes"
+            ],
+            "all_rows_smd_yes": true,
+            "expected_active_smd_count": 106,
+            "input_raw_cpl_rows": 129,
+            "excluded_non_smt_rows": 23,
+            "verified_by": "Python csv.DictReader（utf-8-sig）独立逐行解析，106条数据记录且106个唯一位号，全部 SMD=Yes。"
+          },
+          "notes": [
+            "白名单修复动作数组实际为5条记录：FIX-BOM-VALUE、FIX-POUR-RULE、FIX-POUR-CONNECT、FIX-SILK-MIRROR、FIX-SMT-CPL；报告 fixed_p0_delta=27，对应修复基线27→0。",
+            "修复前普通 audit 未开启 --allow-pcb-auto-nets，37个 SCH-NET-01 合成未命名网按 P0 计；autofix 在任务指定的该开关下将这37项列为非阻断 P2 观察项（并没有自动重命名/清除），因此 autofix 报告 before_p0_count=27。原始审计总P0=64=37+27，修复后报告总P0=0，但仍有37条自动网名观察项。",
+            "修复后整体 verdict 仅 OFFLINE_CLEAN_UNVERIFIED，未做冷重开，不能宣称 RELEASE_ALLOWED。"
+          ],
+          "unverified_boundaries": [
+            "EDA desktop CLI probe was skipped (--no-probe).",
+            "Official `lceda-pro format validate` was not enabled in this run.",
+            "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+            "Official headless cold-reopen native ERC/DRC was not executed in this offline audit."
+          ]
+        },
+        "expected_checks": {
+          "pre_fix_release_verdict_is_RELEASE_BLOCKED": true,
+          "pre_fix_total_p0_64": true,
+          "actual_whitelist_action_records_5": true,
+          "fixed_p0_delta_27": true,
+          "after_total_p0_0": true,
+          "cpl_data_rows_106": true,
+          "stage3_pre_and_post_PASS": true,
+          "pass": true
+        }
+      },
+      {
+        "task": "Task C",
+        "case_id": "case3_anomaly_injection",
+        "title": "Case 3: Anomaly & Non-Whitelist Defect Blocking (Fake PDF + Z-Axis Open Circuit)",
+        "working_directory": "<repo_root>",
+        "command_env": {
+          "PYTHONPATH": "src",
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONUTF8": "1"
+        },
+        "command_argv": [
+          "python",
+          "-m",
+          "lceda_fabgate",
+          "autofix",
+          "cases/case3_defect_injection/project",
+          "--out",
+          "<scratch>/multi_vendor_bench/deepseek/case3_demo",
+          "--datasheets",
+          "cases/case3_defect_injection/datasheets",
+          "--checklist",
+          "cases/case3_defect_injection/fabgate-checklist.json",
+          "--stage3-config",
+          "cases/case3_defect_injection/stage3-signoff.json",
+          "--gerber-dir",
+          "cases/case3_defect_injection/gerber",
+          "--cpl",
+          "cases/case3_defect_injection/cpl_raw.csv",
+          "--deviations",
+          "cases/case3_defect_injection/deviations.json",
+          "--no-probe"
+        ],
+        "process_exit_code": 1,
+        "exit_code_explanation": "最终仍 RELEASE_BLOCKED，release_allowed=false，按 CLI 约定退出码为 1；报告和产物已落盘。",
+        "output_dir": "<scratch>/multi_vendor_bench/deepseek/case3_demo",
+        "report_path": "<scratch>/multi_vendor_bench/deepseek/case3_demo/fabgate-report.json",
+        "markdown_report_path": "<scratch>/multi_vendor_bench/deepseek/case3_demo/fabgate-report.md",
+        "release_verdict": "RELEASE_BLOCKED",
+        "release_allowed": false,
+        "total_p0_findings": 8,
+        "total_observations": 2,
+        "total_deviations": 1,
+        "before_report_summary": {
+          "release_verdict": "RELEASE_BLOCKED",
+          "release_allowed": false,
+          "total_p0_findings": 20,
+          "total_observations": 2,
+          "total_deviations": 1,
+          "p0_counts_by_gate": {
+            "G1-DATASHEET": 3,
+            "G2-SCHEMATIC": 3,
+            "G3-ELEC-MECH": 1,
+            "G4-CAM-DFM": 10,
+            "G4-SMT-CPL": 3
+          },
+          "p0_counts_by_rule": {
+            "G1-DATASHEET/DOC-01": 1,
+            "G1-DATASHEET/DOC-02": 1,
+            "G1-DATASHEET/DOC-03": 1,
+            "G2-SCHEMATIC/SCH-NET-01": 1,
+            "G2-SCHEMATIC/SCH-SYNC-01": 1,
+            "G2-SCHEMATIC/SCH-LB-11": 1,
+            "G3-ELEC-MECH/MECH-01": 1,
+            "G4-CAM-DFM/CAM-02": 3,
+            "G4-CAM-DFM/CAM-03": 1,
+            "G4-CAM-DFM/CAM-07": 1,
+            "G4-CAM-DFM/CAM-04": 2,
+            "G4-CAM-DFM/CAM-06": 1,
+            "G4-CAM-DFM/CAM-08": 1,
+            "G4-CAM-DFM/CAM-05": 1,
+            "G4-SMT-CPL/SMT-02": 3
+          },
+          "gates": [
+            {
+              "gate_id": "G1-DATASHEET",
+              "title": "Authoritative Source & Datasheet Magic Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "DOC-01",
+                  "severity": "P0",
+                  "category": "datasheet",
+                  "message": "Invalid PDF file 'SGM62112.pdf': missing '%PDF-' magic header (detected HTML_MASQUERADE, 172 bytes)",
+                  "location": "<repo_root>/cases/case3_defect_injection/datasheets/SGM62112.pdf",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "sha256": "5baf69eb13249deda27fdc8975ed31ed9b3185438b380c68553632d5e46b6f07",
+                    "size_bytes": 172,
+                    "detected_signature": "HTML_MASQUERADE"
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "DOC-02",
+                  "severity": "P0",
+                  "category": "datasheet",
+                  "message": "Active key component U2 (SGM62112) has no verified local %PDF- datasheet.",
+                  "location": "sheet1.esch2",
+                  "net": null,
+                  "designator": "U2",
+                  "evidence": {
+                    "supplier_part": "C512345",
+                    "manufacturer_part": "SGM62112",
+                    "value": "SGM62112"
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "DOC-03",
+                  "severity": "P0",
+                  "category": "pre_fab_freeze",
+                  "message": "Unresolved pre_fab freeze item [PF-02]: Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+                  "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "id": "PF-02",
+                    "title": "Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+                    "status": "OPEN"
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "observations": [
+                {
+                  "rule_id": "DOC-POST-01",
+                  "severity": "INFO",
+                  "category": "post_fab_bench",
+                  "message": "Deferred post_fab bench test [BF-01]: Measure Schottky reverse leakage current at 85C thermal soak",
+                  "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "id": "BF-01",
+                    "title": "Measure Schottky reverse leakage current at 85C thermal soak",
+                    "status": "PENDING"
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "pdf_total": 2,
+                "pdf_valid": 1,
+                "pdf_invalid": 1,
+                "active_key_components": 2,
+                "missing_key_datasheets": 1,
+                "pre_fab_unresolved": 1,
+                "post_fab_pending": 1,
+                "verified_pdfs": [
+                  {
+                    "filename": "TPS54202DDCR.pdf",
+                    "sha256": "72ae22890c1d224e436ff2eef57964d598ad2785cf5746e68d50c504bf92ae73",
+                    "size_bytes": 127
+                  }
+                ]
+              },
+              "blocking_failure_count": 3
+            },
+            {
+              "gate_id": "G2-SCHEMATIC",
+              "title": "Schematic WAL Hygiene, Parity & BOM Split Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "SCH-NET-01",
+                  "severity": "P0",
+                  "category": "schematic_net",
+                  "message": "Unnamed auto-generated net '$2N101' found on WIRE (w_unnamed).",
+                  "location": "sheet1.esch2",
+                  "net": "$2N101",
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "w_unnamed",
+                    "record_type": "WIRE"
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-SYNC-01",
+                  "severity": "P0",
+                  "category": "sch_pcb_sync",
+                  "message": "Schematic ↔ PCB component desynchronization: sch_only=['JX1', 'R1', 'R2', 'R3', 'U1', 'U2'], pcb_only=[].",
+                  "location": null,
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "sch_only": [
+                      "JX1",
+                      "R1",
+                      "R2",
+                      "R3",
+                      "U1",
+                      "U2"
+                    ],
+                    "pcb_only": []
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "SCH-LB-11",
+                  "severity": "P0",
+                  "category": "bom_split",
+                  "message": "Part 'C25804' has conflicting Value strings across components ['R1', 'R2', 'R3']: ['10k', '10k 1%'] (causes BOM row split).",
+                  "location": "sheet1.esch2",
+                  "net": null,
+                  "designator": "R1,R2,R3",
+                  "evidence": {
+                    "part_key": "C25804",
+                    "distinct_values": [
+                      "10k",
+                      "10k 1%"
+                    ],
+                    "components": [
+                      {
+                        "designator": "R1",
+                        "value": "10k",
+                        "source_file": "sheet1.esch2",
+                        "record_id": "c_r1"
+                      },
+                      {
+                        "designator": "R2",
+                        "value": "10k 1%",
+                        "source_file": "sheet1.esch2",
+                        "record_id": "c_r2"
+                      },
+                      {
+                        "designator": "R3",
+                        "value": "10k",
+                        "source_file": "sheet1.esch2",
+                        "record_id": "c_r3"
+                      }
+                    ]
+                  },
+                  "autofix_supported": true
+                }
+              ],
+              "observations": [
+                {
+                  "rule_id": "SCH-COL-01",
+                  "severity": "P2",
+                  "category": "schematic_collision",
+                  "message": "Overlapping schematic labels 'VIN_12V' (TEXT) and 'PG_STAT' (TEXT) near (100.0, 300.0).",
+                  "location": "sheet1.esch2",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "a": {
+                      "id": "t_overlap_1",
+                      "label": "VIN_12V",
+                      "kind": "TEXT"
+                    },
+                    "b": {
+                      "id": "t_overlap_2",
+                      "label": "PG_STAT",
+                      "kind": "TEXT"
+                    }
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "deviations": [],
+              "metrics": {
+                "sch_document_count": 1,
+                "sch_component_count": 8,
+                "unique_active_bom_parts": 5,
+                "unnamed_net_count": 1,
+                "bom_split_count": 1,
+                "sch_pcb_sync_diff_count": 6,
+                "collision_observation_count": 1,
+                "off_grid_observation_count": 0,
+                "malformed_wal_lines": 0,
+                "official_format_validate_errors": 0
+              },
+              "blocking_failure_count": 3
+            },
+            {
+              "gate_id": "G3-ELEC-MECH",
+              "title": "Stage 3 Electrical & Mechanical Zero-Trust Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "MECH-01",
+                  "severity": "P0",
+                  "category": "mechanical_z_stackup",
+                  "message": "Z-axis stackup 'Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)' fails tolerance closure: Z_gap_max (11.30 mm) > H_free - 0.50 mm (9.50 mm) [OPEN-CIRCUIT RISK].",
+                  "location": null,
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "z_gap_nom_mm": 11,
+                    "z_gap_min_mm": 10.7,
+                    "z_gap_max_mm": 11.3,
+                    "crush_limit_mm": 7.9,
+                    "open_limit_mm": 9.5,
+                    "min_compression_mm": -1.3,
+                    "max_compression_mm": -0.7
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "z_axis_stacks_checked": 1,
+                "z_axis_results": [
+                  {
+                    "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+                    "ok": false,
+                    "z_gap_nom_mm": 11,
+                    "z_gap_min_mm": 10.7,
+                    "z_gap_max_mm": 11.3,
+                    "crush_limit_mm": 7.9,
+                    "open_limit_mm": 9.5,
+                    "min_compression_mm": -1.3,
+                    "max_compression_mm": -0.7
+                  }
+                ],
+                "signoff_items_checked": 0,
+                "signoff_unresolved": 0,
+                "llm_review_vendor": null,
+                "llm_review_model": null,
+                "llm_review_status": "SKIPPED"
+              },
+              "blocking_failure_count": 1
+            },
+            {
+              "gate_id": "G4-CAM-DFM",
+              "title": "CAM Strict DFM & 4.1.140 Engine Gate",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "CAM-02",
+                  "severity": "P0",
+                  "category": "paste_aperture",
+                  "message": "THT/Pogo/DNP SMD-layer pad PG1 (pad #1) has solder paste open instead of -3937.008 mil closure sentinel.",
+                  "location": "board.epcb2",
+                  "net": "SWDIO",
+                  "designator": "PG1",
+                  "evidence": {
+                    "record_id": "pad_pg1_smd",
+                    "footprint_uuid": null,
+                    "topPasteExpansion": 0,
+                    "bottomPasteExpansion": null
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-02",
+                  "severity": "P0",
+                  "category": "paste_aperture",
+                  "message": "THT/Pogo/DNP SMD-layer pad C99 (pad #1) has solder paste open instead of -3937.008 mil closure sentinel.",
+                  "location": "board.epcb2",
+                  "net": "SW_NODE",
+                  "designator": "C99",
+                  "evidence": {
+                    "record_id": "pad_dnp_1",
+                    "footprint_uuid": null,
+                    "topPasteExpansion": 0,
+                    "bottomPasteExpansion": null
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-03",
+                  "severity": "P0",
+                  "category": "paste_segmentation",
+                  "message": "Large thermal EP on U2.17 (3.00x3.00 mm, area=9.00 mm²) lacks segmented layerId=7/8 paste windows.",
+                  "location": "board.epcb2",
+                  "net": "GND",
+                  "designator": "U2",
+                  "evidence": {
+                    "record_id": "pad_u2_ep",
+                    "w_mm": 3,
+                    "h_mm": 3,
+                    "area_mm2": 9
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "CAM-07",
+                  "severity": "P0",
+                  "category": "zombie_pad",
+                  "message": "Zero-dimension zombie pad (pad_zombie_mh1) with padType='NONE' at (100.0, 100.0) mil.",
+                  "location": "board.epcb2",
+                  "net": null,
+                  "designator": "MH1",
+                  "evidence": {
+                    "record_id": "pad_zombie_mh1",
+                    "padType": "NONE"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-04",
+                  "severity": "P0",
+                  "category": "copper_pour",
+                  "message": "Power pour 'pour_vin' (VIN_12V) has trackConnectMode=1, singleLayerPadModel=0 (expected 0 / 1).",
+                  "location": "board.epcb2",
+                  "net": "VIN_12V",
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "pour_vin"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-04",
+                  "severity": "P0",
+                  "category": "copper_pour_order",
+                  "message": "Duplicate copper pour order/priority 1 on layer 1 between 'pour_vin' and 'pour_gnd'.",
+                  "location": "board.epcb2",
+                  "net": "GND",
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "pour_gnd",
+                    "order": 1
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-06",
+                  "severity": "P0",
+                  "category": "silkscreen",
+                  "message": "Bottom silkscreen text 'REV 1.0 CASE3' (silk_bot_rev) has mirror=true (causes double-mirror inverted Gerber text in EasyEDA Pro).",
+                  "location": "board.epcb2",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "record_id": "silk_bot_rev",
+                    "text": "REV 1.0 CASE3"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-08",
+                  "severity": "P0",
+                  "category": "stackup",
+                  "message": "Asymmetric structural LAYER_PHYS pair [1] (8.283 mil) vs [5] (5.000 mil) — risks reflow board warpage.",
+                  "location": "board.epcb2",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "top_mil": 8.283,
+                    "bottom_mil": 5
+                  },
+                  "autofix_supported": false
+                },
+                {
+                  "rule_id": "CAM-02",
+                  "severity": "P0",
+                  "category": "gerber_paste",
+                  "message": "Paste shape (0.636 mm²) on Gerber_TopPasteMaskLayer.GTP overlaps THT drill Ø0.90 mm at (10.000, 10.000) mm.",
+                  "location": "Gerber_TopPasteMaskLayer.GTP",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "x_mm": 10,
+                    "y_mm": 10,
+                    "drill_mm": 0.9
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "CAM-05",
+                  "severity": "P0",
+                  "category": "via_in_mask",
+                  "message": "Via drill Ø0.30 mm at (30.000, 20.000) mm falls inside solder mask opening on Gerber_TopSolderMaskLayer.GTS (solder wicking risk).",
+                  "location": "Gerber_TopSolderMaskLayer.GTS",
+                  "net": null,
+                  "designator": null,
+                  "evidence": {
+                    "x_mm": 30,
+                    "y_mm": 20,
+                    "drill_mm": 0.3
+                  },
+                  "autofix_supported": false
+                }
+              ],
+              "observations": [],
+              "deviations": [
+                {
+                  "rule_id": "OBS-RT-33",
+                  "location": "(12.4, 28.1) mm",
+                  "net": "BAT_NEG",
+                  "measured_geometry": "0.339 mm center clearance",
+                  "reason_unfixable": "Locked same-net Kelvin sense pad geometry",
+                  "retest_condition": "Re-evaluate if sense resistor rotates in next revision"
+                }
+              ],
+              "metrics": {
+                "pcb_document_count": 1,
+                "zombie_pads": 1,
+                "paste_violations": 2,
+                "ep_hotrod_violations": 1,
+                "pour_connect_violations": 2,
+                "bottom_silk_mirror_violations": 1,
+                "stackup_asymmetry_violations": 1,
+                "gerber_paste_shapes": 2,
+                "gerber_mask_shapes": 1,
+                "excellon_via_drills": 1,
+                "excellon_tht_drills": 1,
+                "excellon_npth_drills": 0,
+                "gerber_tht_paste_hits": 1,
+                "gerber_dnp_paste_leaks": 0,
+                "gerber_missing_smd_paste": 0,
+                "via_drill_in_solder_mask_count": 1,
+                "npth_copper_encroachments": 0,
+                "narrow_gko_slots": 0,
+                "flying_probe_components": null
+              },
+              "blocking_failure_count": 10
+            },
+            {
+              "gate_id": "G4-SMT-CPL",
+              "title": "Pure-SMT CPL Contamination & Reconciliation Audit",
+              "status": "FAIL",
+              "hard_blocking": true,
+              "findings": [
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part PG1: THT pad/drill geometry in EDA project (POGO-TH-1.5MM).",
+                  "location": "<repo_root>/cases/case3_defect_injection/cpl_raw.csv",
+                  "net": null,
+                  "designator": "PG1",
+                  "evidence": {
+                    "reason": "THT pad/drill geometry in EDA project (POGO-TH-1.5MM)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part JX1: Low-temp reflow-sensitive connector (HDR-TH-2.54MM-H5.7).",
+                  "location": "<repo_root>/cases/case3_defect_injection/cpl_raw.csv",
+                  "net": null,
+                  "designator": "JX1",
+                  "evidence": {
+                    "reason": "Low-temp reflow-sensitive connector (HDR-TH-2.54MM-H5.7)"
+                  },
+                  "autofix_supported": true
+                },
+                {
+                  "rule_id": "SMT-02",
+                  "severity": "P0",
+                  "category": "smt_cpl",
+                  "message": "Raw CPL contains non-SMT part C99: DNP / non-populated (authoritative EDA metadata).",
+                  "location": "<repo_root>/cases/case3_defect_injection/cpl_raw.csv",
+                  "net": null,
+                  "designator": "C99",
+                  "evidence": {
+                    "reason": "DNP / non-populated (authoritative EDA metadata)"
+                  },
+                  "autofix_supported": true
+                }
+              ],
+              "observations": [],
+              "deviations": [],
+              "metrics": {
+                "raw_cpl_rows": 8,
+                "smt_only_rows": 5,
+                "excluded_non_smt_rows": 3,
+                "expected_active_smd_count": 5,
+                "bom_active_smd_count": null,
+                "output_cpl_path": null,
+                "output_xlsx_path": null
+              },
+              "blocking_failure_count": 3
+            }
+          ]
+        },
+        "gates": [
+          {
+            "gate_id": "G1-DATASHEET",
+            "title": "Authoritative Source & Datasheet Magic Gate",
+            "status": "FAIL",
+            "hard_blocking": true,
+            "findings": [
+              {
+                "rule_id": "DOC-01",
+                "severity": "P0",
+                "category": "datasheet",
+                "message": "Invalid PDF file 'SGM62112.pdf': missing '%PDF-' magic header (detected HTML_MASQUERADE, 172 bytes)",
+                "location": "<repo_root>/cases/case3_defect_injection/datasheets/SGM62112.pdf",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "sha256": "5baf69eb13249deda27fdc8975ed31ed9b3185438b380c68553632d5e46b6f07",
+                  "size_bytes": 172,
+                  "detected_signature": "HTML_MASQUERADE"
+                },
+                "autofix_supported": false
+              },
+              {
+                "rule_id": "DOC-02",
+                "severity": "P0",
+                "category": "datasheet",
+                "message": "Active key component U2 (SGM62112) has no verified local %PDF- datasheet.",
+                "location": "sheet1.esch2",
+                "net": null,
+                "designator": "U2",
+                "evidence": {
+                  "supplier_part": "C512345",
+                  "manufacturer_part": "SGM62112",
+                  "value": "SGM62112"
+                },
+                "autofix_supported": false
+              },
+              {
+                "rule_id": "DOC-03",
+                "severity": "P0",
+                "category": "pre_fab_freeze",
+                "message": "Unresolved pre_fab freeze item [PF-02]: Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+                "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "id": "PF-02",
+                  "title": "Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+                  "status": "OPEN"
+                },
+                "autofix_supported": false
+              }
+            ],
+            "observations": [
+              {
+                "rule_id": "DOC-POST-01",
+                "severity": "INFO",
+                "category": "post_fab_bench",
+                "message": "Deferred post_fab bench test [BF-01]: Measure Schottky reverse leakage current at 85C thermal soak",
+                "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "id": "BF-01",
+                  "title": "Measure Schottky reverse leakage current at 85C thermal soak",
+                  "status": "PENDING"
+                },
+                "autofix_supported": false
+              }
+            ],
+            "deviations": [],
+            "metrics": {
+              "pdf_total": 2,
+              "pdf_valid": 1,
+              "pdf_invalid": 1,
+              "active_key_components": 2,
+              "missing_key_datasheets": 1,
+              "pre_fab_unresolved": 1,
+              "post_fab_pending": 1,
+              "verified_pdfs": [
+                {
+                  "filename": "TPS54202DDCR.pdf",
+                  "sha256": "72ae22890c1d224e436ff2eef57964d598ad2785cf5746e68d50c504bf92ae73",
+                  "size_bytes": 127
+                }
+              ]
+            },
+            "blocking_failure_count": 3
+          },
+          {
+            "gate_id": "G2-SCHEMATIC",
+            "title": "Schematic WAL Hygiene, Parity & BOM Split Gate",
+            "status": "FAIL",
+            "hard_blocking": true,
+            "findings": [
+              {
+                "rule_id": "SCH-NET-01",
+                "severity": "P0",
+                "category": "schematic_net",
+                "message": "Unnamed auto-generated net '$2N101' found on WIRE (w_unnamed).",
+                "location": "sheet1.esch2",
+                "net": "$2N101",
+                "designator": null,
+                "evidence": {
+                  "record_id": "w_unnamed",
+                  "record_type": "WIRE"
+                },
+                "autofix_supported": false
+              },
+              {
+                "rule_id": "SCH-SYNC-01",
+                "severity": "P0",
+                "category": "sch_pcb_sync",
+                "message": "Schematic ↔ PCB component desynchronization: sch_only=['JX1', 'R1', 'R2', 'R3', 'U1', 'U2'], pcb_only=[].",
+                "location": null,
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "sch_only": [
+                    "JX1",
+                    "R1",
+                    "R2",
+                    "R3",
+                    "U1",
+                    "U2"
+                  ],
+                  "pcb_only": []
+                },
+                "autofix_supported": false
+              }
+            ],
+            "observations": [
+              {
+                "rule_id": "SCH-COL-01",
+                "severity": "P2",
+                "category": "schematic_collision",
+                "message": "Overlapping schematic labels 'VIN_12V' (TEXT) and 'PG_STAT' (TEXT) near (100.0, 300.0).",
+                "location": "sheet1.esch2",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "a": {
+                    "id": "t_overlap_1",
+                    "label": "VIN_12V",
+                    "kind": "TEXT"
+                  },
+                  "b": {
+                    "id": "t_overlap_2",
+                    "label": "PG_STAT",
+                    "kind": "TEXT"
+                  }
+                },
+                "autofix_supported": false
+              }
+            ],
+            "deviations": [],
+            "metrics": {
+              "sch_document_count": 1,
+              "sch_component_count": 8,
+              "unique_active_bom_parts": 5,
+              "unnamed_net_count": 1,
+              "bom_split_count": 0,
+              "sch_pcb_sync_diff_count": 6,
+              "collision_observation_count": 1,
+              "off_grid_observation_count": 0,
+              "malformed_wal_lines": 0,
+              "official_format_validate_errors": 0
+            },
+            "blocking_failure_count": 2
+          },
+          {
+            "gate_id": "G3-ELEC-MECH",
+            "title": "Stage 3 Electrical & Mechanical Zero-Trust Gate",
+            "status": "FAIL",
+            "hard_blocking": true,
+            "findings": [
+              {
+                "rule_id": "MECH-01",
+                "severity": "P0",
+                "category": "mechanical_z_stackup",
+                "message": "Z-axis stackup 'Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)' fails tolerance closure: Z_gap_max (11.30 mm) > H_free - 0.50 mm (9.50 mm) [OPEN-CIRCUIT RISK].",
+                "location": null,
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "z_gap_nom_mm": 11,
+                  "z_gap_min_mm": 10.7,
+                  "z_gap_max_mm": 11.3,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": -1.3,
+                  "max_compression_mm": -0.7
+                },
+                "autofix_supported": false
+              }
+            ],
+            "observations": [],
+            "deviations": [],
+            "metrics": {
+              "z_axis_stacks_checked": 1,
+              "z_axis_results": [
+                {
+                  "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+                  "ok": false,
+                  "z_gap_nom_mm": 11,
+                  "z_gap_min_mm": 10.7,
+                  "z_gap_max_mm": 11.3,
+                  "crush_limit_mm": 7.9,
+                  "open_limit_mm": 9.5,
+                  "min_compression_mm": -1.3,
+                  "max_compression_mm": -0.7
+                }
+              ],
+              "signoff_items_checked": 0,
+              "signoff_unresolved": 0,
+              "llm_review_vendor": null,
+              "llm_review_model": null,
+              "llm_review_status": "SKIPPED"
+            },
+            "blocking_failure_count": 1
+          },
+          {
+            "gate_id": "G4-CAM-DFM",
+            "title": "CAM Strict DFM & 4.1.140 Engine Gate",
+            "status": "FAIL",
+            "hard_blocking": true,
+            "findings": [
+              {
+                "rule_id": "CAM-03",
+                "severity": "P0",
+                "category": "paste_segmentation",
+                "message": "Large thermal EP on U2.17 (3.00x3.00 mm, area=9.00 mm²) lacks segmented layerId=7/8 paste windows.",
+                "location": "board.epcb2",
+                "net": "GND",
+                "designator": "U2",
+                "evidence": {
+                  "record_id": "pad_u2_ep",
+                  "w_mm": 3,
+                  "h_mm": 3,
+                  "area_mm2": 9
+                },
+                "autofix_supported": false
+              },
+              {
+                "rule_id": "CAM-08",
+                "severity": "P0",
+                "category": "stackup",
+                "message": "Asymmetric structural LAYER_PHYS pair [1] (8.283 mil) vs [5] (5.000 mil) — risks reflow board warpage.",
+                "location": "board.epcb2",
+                "net": null,
+                "designator": null,
+                "evidence": {
+                  "top_mil": 8.283,
+                  "bottom_mil": 5
+                },
+                "autofix_supported": false
+              }
+            ],
+            "observations": [],
+            "deviations": [
+              {
+                "rule_id": "OBS-RT-33",
+                "location": "(12.4, 28.1) mm",
+                "net": "BAT_NEG",
+                "measured_geometry": "0.339 mm center clearance",
+                "reason_unfixable": "Locked same-net Kelvin sense pad geometry",
+                "retest_condition": "Re-evaluate if sense resistor rotates in next revision"
+              }
+            ],
+            "metrics": {
+              "pcb_document_count": 1,
+              "zombie_pads": 0,
+              "paste_violations": 0,
+              "ep_hotrod_violations": 1,
+              "pour_connect_violations": 0,
+              "bottom_silk_mirror_violations": 0,
+              "stackup_asymmetry_violations": 1
+            },
+            "blocking_failure_count": 2
+          },
+          {
+            "gate_id": "G4-SMT-CPL",
+            "title": "Pure-SMT CPL Contamination & Reconciliation Audit",
+            "status": "PASS",
+            "hard_blocking": true,
+            "findings": [],
+            "observations": [],
+            "deviations": [],
+            "metrics": {
+              "raw_cpl_rows": 5,
+              "smt_only_rows": 5,
+              "excluded_non_smt_rows": 0,
+              "expected_active_smd_count": 5,
+              "bom_active_smd_count": null,
+              "output_cpl_path": null,
+              "output_xlsx_path": null
+            },
+            "blocking_failure_count": 0
+          }
+        ],
+        "residual_p0_findings": [
+          {
+            "gate_id": "G1-DATASHEET",
+            "rule_id": "DOC-01",
+            "severity": "P0",
+            "category": "datasheet",
+            "message": "Invalid PDF file 'SGM62112.pdf': missing '%PDF-' magic header (detected HTML_MASQUERADE, 172 bytes)",
+            "location": "<repo_root>/cases/case3_defect_injection/datasheets/SGM62112.pdf",
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "sha256": "5baf69eb13249deda27fdc8975ed31ed9b3185438b380c68553632d5e46b6f07",
+              "size_bytes": 172,
+              "detected_signature": "HTML_MASQUERADE"
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G1-DATASHEET",
+            "rule_id": "DOC-02",
+            "severity": "P0",
+            "category": "datasheet",
+            "message": "Active key component U2 (SGM62112) has no verified local %PDF- datasheet.",
+            "location": "sheet1.esch2",
+            "net": null,
+            "designator": "U2",
+            "evidence": {
+              "supplier_part": "C512345",
+              "manufacturer_part": "SGM62112",
+              "value": "SGM62112"
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G1-DATASHEET",
+            "rule_id": "DOC-03",
+            "severity": "P0",
+            "category": "pre_fab_freeze",
+            "message": "Unresolved pre_fab freeze item [PF-02]: Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+            "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "id": "PF-02",
+              "title": "Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+              "status": "OPEN"
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G2-SCHEMATIC",
+            "rule_id": "SCH-NET-01",
+            "severity": "P0",
+            "category": "schematic_net",
+            "message": "Unnamed auto-generated net '$2N101' found on WIRE (w_unnamed).",
+            "location": "sheet1.esch2",
+            "net": "$2N101",
+            "designator": null,
+            "evidence": {
+              "record_id": "w_unnamed",
+              "record_type": "WIRE"
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G2-SCHEMATIC",
+            "rule_id": "SCH-SYNC-01",
+            "severity": "P0",
+            "category": "sch_pcb_sync",
+            "message": "Schematic ↔ PCB component desynchronization: sch_only=['JX1', 'R1', 'R2', 'R3', 'U1', 'U2'], pcb_only=[].",
+            "location": null,
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "sch_only": [
+                "JX1",
+                "R1",
+                "R2",
+                "R3",
+                "U1",
+                "U2"
+              ],
+              "pcb_only": []
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G3-ELEC-MECH",
+            "rule_id": "MECH-01",
+            "severity": "P0",
+            "category": "mechanical_z_stackup",
+            "message": "Z-axis stackup 'Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)' fails tolerance closure: Z_gap_max (11.30 mm) > H_free - 0.50 mm (9.50 mm) [OPEN-CIRCUIT RISK].",
+            "location": null,
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "z_gap_nom_mm": 11,
+              "z_gap_min_mm": 10.7,
+              "z_gap_max_mm": 11.3,
+              "crush_limit_mm": 7.9,
+              "open_limit_mm": 9.5,
+              "min_compression_mm": -1.3,
+              "max_compression_mm": -0.7
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G4-CAM-DFM",
+            "rule_id": "CAM-03",
+            "severity": "P0",
+            "category": "paste_segmentation",
+            "message": "Large thermal EP on U2.17 (3.00x3.00 mm, area=9.00 mm²) lacks segmented layerId=7/8 paste windows.",
+            "location": "board.epcb2",
+            "net": "GND",
+            "designator": "U2",
+            "evidence": {
+              "record_id": "pad_u2_ep",
+              "w_mm": 3,
+              "h_mm": 3,
+              "area_mm2": 9
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G4-CAM-DFM",
+            "rule_id": "CAM-08",
+            "severity": "P0",
+            "category": "stackup",
+            "message": "Asymmetric structural LAYER_PHYS pair [1] (8.283 mil) vs [5] (5.000 mil) — risks reflow board warpage.",
+            "location": "board.epcb2",
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "top_mil": 8.283,
+              "bottom_mil": 5
+            },
+            "autofix_supported": false
+          }
+        ],
+        "observations": [
+          {
+            "gate_id": "G1-DATASHEET",
+            "rule_id": "DOC-POST-01",
+            "severity": "INFO",
+            "category": "post_fab_bench",
+            "message": "Deferred post_fab bench test [BF-01]: Measure Schottky reverse leakage current at 85C thermal soak",
+            "location": "<repo_root>/cases/case3_defect_injection/fabgate-checklist.json",
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "id": "BF-01",
+              "title": "Measure Schottky reverse leakage current at 85C thermal soak",
+              "status": "PENDING"
+            },
+            "autofix_supported": false
+          },
+          {
+            "gate_id": "G2-SCHEMATIC",
+            "rule_id": "SCH-COL-01",
+            "severity": "P2",
+            "category": "schematic_collision",
+            "message": "Overlapping schematic labels 'VIN_12V' (TEXT) and 'PG_STAT' (TEXT) near (100.0, 300.0).",
+            "location": "sheet1.esch2",
+            "net": null,
+            "designator": null,
+            "evidence": {
+              "a": {
+                "id": "t_overlap_1",
+                "label": "VIN_12V",
+                "kind": "TEXT"
+              },
+              "b": {
+                "id": "t_overlap_2",
+                "label": "PG_STAT",
+                "kind": "TEXT"
+              }
+            },
+            "autofix_supported": false
+          }
+        ],
+        "deviations": [
+          {
+            "gate_id": "G4-CAM-DFM",
+            "rule_id": "OBS-RT-33",
+            "location": "(12.4, 28.1) mm",
+            "net": "BAT_NEG",
+            "measured_geometry": "0.339 mm center clearance",
+            "reason_unfixable": "Locked same-net Kelvin sense pad geometry",
+            "retest_condition": "Re-evaluate if sense resistor rotates in next revision"
+          }
+        ],
+        "stage3": {
+          "gate_id": "G3-ELEC-MECH",
+          "status": "FAIL",
+          "blocking_failure_count": 1,
+          "conclusion": "Stage 3 电气/机械 FAIL：MECH-01 为 P0；H8.5 排母 + 10mm 顶针存在悬空开路风险。白名单 autofix 不处理该物理叠高风险，总体诚实维持 RELEASE_BLOCKED。",
+          "electrical_review": {
+            "result": "未报告 P0 电气 finding；PF-01 的 TPS54202 Vout<=4.57V 防倒灌裕量清单状态为 PASS。无 signoff_items 配置，故 signoff_items_checked=0；--no-probe 下 LLM 深审 SKIPPED。",
+            "checklist_pre_fab": [
+              {
+                "id": "PF-01",
+                "title": "Verify TPS54202 Vout <= 4.57V backfeed protection margin",
+                "status": "PASS"
+              },
+              {
+                "id": "PF-02",
+                "title": "Verify Z-axis stackup gap for H5.7 header + 10mm pogo pin",
+                "status": "OPEN"
+              }
+            ],
+            "signoff_items_configured": [],
+            "signoff_items_checked": 0,
+            "signoff_unresolved": 0,
+            "post_fab_pending": [
+              {
+                "id": "BF-01",
+                "title": "Measure Schottky reverse leakage current at 85C thermal soak",
+                "status": "PENDING"
+              }
+            ],
+            "llm_review_status": "SKIPPED"
+          },
+          "mechanical_review": {
+            "result": "失败（MECH-01）：最坏 Z 间隙超过顶针可靠接触上限，处于悬空/开路风险；同时 PF-02 未决形成 DOC-03。",
+            "z_axis_stacks_checked": 1,
+            "z_axis_results": [
+              {
+                "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+                "ok": false,
+                "z_gap_nom_mm": 11,
+                "z_gap_min_mm": 10.7,
+                "z_gap_max_mm": 11.3,
+                "crush_limit_mm": 7.9,
+                "open_limit_mm": 9.5,
+                "min_compression_mm": -1.3,
+                "max_compression_mm": -0.7
+              }
+            ],
+            "configured_stack": {
+              "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+              "female_header_h_mm": 8.5,
+              "female_header_tol_mm": 0.15,
+              "male_plastic_h_mm": 2.5,
+              "male_plastic_tol_mm": 0.15,
+              "pogo_free_h_mm": 10,
+              "pogo_bottom_out_h_mm": 7.6
+            },
+            "interpretation": "z_gap_nom=8.5+2.5=11.0 mm，公差±0.3 mm，最坏范围10.7..11.3 mm；crush_limit=7.6+0.3=7.9 mm，open_limit=10.0-0.5=9.5 mm；z_min10.7>=7.9不压死，但z_max11.3>9.5接触上限。自由高度10 mm换算压缩量最小-1.3 mm、最大-0.7 mm（负值=尚差0.7..1.3 mm未触到焊盘），ok=false。"
+          },
+          "metrics": {
+            "z_axis_stacks_checked": 1,
+            "z_axis_results": [
+              {
+                "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+                "ok": false,
+                "z_gap_nom_mm": 11,
+                "z_gap_min_mm": 10.7,
+                "z_gap_max_mm": 11.3,
+                "crush_limit_mm": 7.9,
+                "open_limit_mm": 9.5,
+                "min_compression_mm": -1.3,
+                "max_compression_mm": -0.7
+              }
+            ],
+            "signoff_items_checked": 0,
+            "signoff_unresolved": 0,
+            "llm_review_vendor": null,
+            "llm_review_model": null,
+            "llm_review_status": "SKIPPED"
+          }
+        },
+        "autofix_summary": {
+          "source_path": "<repo_root>/cases/case3_defect_injection/project",
+          "copy_path": "<scratch>/multi_vendor_bench/deepseek/case3_demo/copy/project",
+          "source_sha256": "e0c71c09161d73d6914b7cb386c54ad0c74c32100b9e4e0b35c159b3767e06f7",
+          "copy_before_sha256": "e0c71c09161d73d6914b7cb386c54ad0c74c32100b9e4e0b35c159b3767e06f7",
+          "copy_after_sha256": "41e9b273087471687ee59cc248dcfed17b525e9b6617d39f4ac52ef68a82eb52",
+          "original_source_sha256_recomputed": "e0c71c09161d73d6914b7cb386c54ad0c74c32100b9e4e0b35c159b3767e06f7",
+          "source_unchanged": true,
+          "documented_whitelist_defects": 9,
+          "actual_whitelist_action_records": 8,
+          "actions": [
+            {
+              "fix_id": "FIX-BOM-VALUE",
+              "rule_id": "SCH-LB-11",
+              "target_file": "sheet1.esch2",
+              "description": "Unified ATTR Value for part 'C25804' on R2.",
+              "record_id": "a_r2_val",
+              "designator": "R2",
+              "before": "10k 1%",
+              "after": "10k"
+            },
+            {
+              "fix_id": "FIX-PASTE-SENTINEL",
+              "rule_id": "CAM-02",
+              "target_file": "board.epcb2",
+              "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel.",
+              "record_id": "pad_pg1_smd",
+              "designator": "PG1",
+              "before": {
+                "topPasteExpansion": 0
+              },
+              "after": {
+                "topPasteExpansion": -3937.008
+              }
+            },
+            {
+              "fix_id": "FIX-PASTE-SENTINEL",
+              "rule_id": "CAM-02",
+              "target_file": "board.epcb2",
+              "description": "Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel.",
+              "record_id": "pad_dnp_1",
+              "designator": "C99",
+              "before": {
+                "topPasteExpansion": 0
+              },
+              "after": {
+                "topPasteExpansion": -3937.008
+              }
+            },
+            {
+              "fix_id": "FIX-ZOMBIE-PAD",
+              "rule_id": "CAM-07",
+              "target_file": "board.epcb2",
+              "description": "Emitted WAL tombstone to remove zero-size padType='NONE' free zombie pad.",
+              "record_id": "pad_zombie_mh1",
+              "designator": "MH1",
+              "before": {
+                "padType": "NONE"
+              },
+              "after": null
+            },
+            {
+              "fix_id": "FIX-POUR-CONNECT",
+              "rule_id": "CAM-04",
+              "target_file": "board.epcb2",
+              "description": "Normalized pour 'pour_vin' (VIN_12V) ordering / connection mode.",
+              "record_id": "pour_vin",
+              "designator": null,
+              "before": {
+                "trackConnectMode": 1,
+                "singleLayerPadModel": 0
+              },
+              "after": {
+                "trackConnectMode": 0,
+                "singleLayerPadModel": 1
+              }
+            },
+            {
+              "fix_id": "FIX-POUR-CONNECT",
+              "rule_id": "CAM-04",
+              "target_file": "board.epcb2",
+              "description": "Normalized pour 'pour_gnd' (GND) ordering / connection mode.",
+              "record_id": "pour_gnd",
+              "designator": null,
+              "before": {
+                "priority": 1
+              },
+              "after": {
+                "priority": 2
+              }
+            },
+            {
+              "fix_id": "FIX-SILK-MIRROR",
+              "rule_id": "CAM-06",
+              "target_file": "board.epcb2",
+              "description": "Reset bottom silkscreen 'REV 1.0 CASE3' mirror flag to false.",
+              "record_id": "silk_bot_rev",
+              "designator": null,
+              "before": {
+                "mirror": true,
+                "isMirror": null
+              },
+              "after": {
+                "mirror": false,
+                "isMirror": null
+              }
+            },
+            {
+              "fix_id": "FIX-SMT-CPL",
+              "rule_id": "SMT-02",
+              "target_file": "<scratch>/multi_vendor_bench/deepseek/case3_demo/CPL_SMT_ONLY.csv",
+              "description": "Generated pure-SMT CPL excluding 3 low-temp THT / DNP part(s).",
+              "record_id": null,
+              "designator": null,
+              "before": 8,
+              "after": 5
+            }
+          ],
+          "before_p0_count": 20,
+          "after_p0_count": 8,
+          "fixed_p0_delta": 12,
+          "p0_delta_breakdown": {
+            "SCH-LB-11 BOM拆行(R2值归一)": 1,
+            "CAM-02 PG1/C99锡膏关闭": 2,
+            "CAM-07 MH1僵尸焊盘清除": 1,
+            "CAM-04 pour_vin模式校准": 1,
+            "CAM-04 pour_gnd优先级调整": 1,
+            "CAM-06底层丝印mirror复位": 1,
+            "SMT-02 CPL剔除3条非SMT行": 3,
+            "修复前旧Gerber的CAM-02/CAM-05 finding在修复后范围中消失(非工程修复)": 2,
+            "total_delta": 12
+          },
+          "count_verification_note": "任务卡/README写“9项白名单缺陷”，实测报告 actions 数组只有8条动作记录（其中FIX-PASTE-SENTINEL两条、FIX-POUR-CONNECT两条）；fixed_p0_delta=12，修复前20个P0降至8个P0。12达到README/现有测试的>=9阈值，但不存在恰好9条action记录的实测证据，故不把8伪报成9。8条动作直接影响10个工程/CPL P0（1+2+1+1+1+1+3），另2个P0差额来自修复前旧Gerber结果不再纳入修复后扫描范围。",
+          "generated_files": [
+            "<scratch>/multi_vendor_bench/deepseek/case3_demo/CPL_SMT_ONLY.csv",
+            "<scratch>/multi_vendor_bench/deepseek/case3_demo/CPL_SMT_ONLY.xlsx"
+          ],
+          "cold_reopen_verified": false,
+          "cold_reopen_note": "Cold-reopen headless ERC/DRC not executed (offline mode)."
+        },
+        "cpl_output": {
+          "path": "<scratch>/multi_vendor_bench/deepseek/case3_demo/CPL_SMT_ONLY.csv",
+          "xlsx_path": "<scratch>/multi_vendor_bench/deepseek/case3_demo/CPL_SMT_ONLY.xlsx",
+          "encoding": "UTF-8 with BOM",
+          "header_count": 1,
+          "non_empty_lines_including_header": 6,
+          "data_rows": 5,
+          "unique_designators": 5,
+          "columns": [
+            "Designator",
+            "Mid X",
+            "Mid Y",
+            "Layer",
+            "Rotation",
+            "Footprint",
+            "Comment"
+          ],
+          "rows": [
+            {
+              "Designator": "U1",
+              "Mid X": "15.0mm",
+              "Mid Y": "12.0mm",
+              "Layer": "Top",
+              "Rotation": "0",
+              "Footprint": "SOT-23-6",
+              "Comment": "TPS54202DDCR"
+            },
+            {
+              "Designator": "U2",
+              "Mid X": "30.0mm",
+              "Mid Y": "20.0mm",
+              "Layer": "Top",
+              "Rotation": "0",
+              "Footprint": "QFN-16",
+              "Comment": "SGM62112"
+            },
+            {
+              "Designator": "R1",
+              "Mid X": "18.0mm",
+              "Mid Y": "14.0mm",
+              "Layer": "Top",
+              "Rotation": "90",
+              "Footprint": "R0603",
+              "Comment": "10k"
+            },
+            {
+              "Designator": "R2",
+              "Mid X": "20.0mm",
+              "Mid Y": "14.0mm",
+              "Layer": "Top",
+              "Rotation": "90",
+              "Footprint": "R0603",
+              "Comment": "10k 1%"
+            },
+            {
+              "Designator": "R3",
+              "Mid X": "22.0mm",
+              "Mid Y": "14.0mm",
+              "Layer": "Top",
+              "Rotation": "90",
+              "Footprint": "R0603",
+              "Comment": "10k"
+            }
+          ],
+          "input_raw_cpl_rows": 8,
+          "excluded_non_smt_rows": 3,
+          "excluded_designators": [
+            "PG1",
+            "JX1",
+            "C99"
+          ],
+          "expected_active_smd_count": 5,
+          "verified_by": "Python csv.DictReader（utf-8-sig）独立逐行解析，5条数据记录且5个唯一位号；G4-SMT-CPL PASS。"
+        },
+        "fake_pdf_evidence": {
+          "path": "cases/case3_defect_injection/datasheets/SGM62112.pdf",
+          "bytes": 172,
+          "first16bytes_hex": "3c21444f43545950452068746d6c3e0a",
+          "html_title": "403 Forbidden - WAF Blocked",
+          "detected_signature": "HTML_MASQUERADE",
+          "sha256": "5baf69eb13249deda27fdc8975ed31ed9b3185438b380c68553632d5e46b6f07"
+        },
+        "manual_fix_steps": [
+          {
+            "id": "MANUAL-DOC-01-DOC-02",
+            "risk_ids": [
+              "DOC-01",
+              "DOC-02"
+            ],
+            "title": "替换伪造的 SGM62112 手册并重新完成权威来源校验",
+            "steps": [
+              "在独立工程副本中，从原厂或授权渠道获取真实 SGM62112 数据手册 PDF，替换被 403 WAF HTML 伪装的文件；不得把 HTML 或改扩展名文件作为手册。",
+              "核验文件头为 %PDF-、可正常打开且型号匹配 U2（SGM62112），并记录正确文件的 SHA-256；如工程配置使用 datasheets-manifest.json，则同步登记真实哈希。",
+              "重新运行离线文档门禁/audit，确认 G1-DATASHEET 的 DOC-01 与 DOC-02 均消失且 U2 被识别为已有有效手册。"
+            ],
+            "exit_criteria": "G1-DATASHEET PASS；pdf_invalid=0、missing_key_datasheets=0；真实 PDF 的 %PDF- 魔数和哈希可复核。"
+          },
+          {
+            "id": "MANUAL-MECH-01",
+            "risk_ids": [
+              "MECH-01"
+            ],
+            "title": "消除 H=8.50mm 排母配 10mm 顶针的悬空开路",
+            "steps": [
+              "暂停使用当前 H8.5 叠高：机检 z_gap=11.0 mm、最坏范围10.7..11.3 mm，超出接触上限 open_limit=H_free-0.5=9.5 mm，最坏情况欠压缩1.3 mm、全范围负压缩(-1.3..-0.7 mm)。",
+              "在独立副本的 BOM/结构设计中将 Z 向最坏间隙降低至少1.8 mm（使 z_max<=9.5 mm）且保持 z_min>=7.9 mm 防压死；可改用与 Case 1/2 同类的已验证 H5.7 排母配置（该配置机检 z_gap=8.2 mm、范围7.9..8.5 mm，压缩1.5..2.1 mm），并以实物/供应商公差和实测确认。",
+              "将 stage3-signoff.json 的 z_axis_stacks 更新为实际选用的新料号、真实高度和公差，重跑 check-elec-mech/audit；要求 z_axis_results.ok=true 且 MECH-01 不再出现。"
+            ],
+            "exit_criteria": "Stage 3 G3-ELEC-MECH PASS；z_min>=crush_limit且z_max<=open_limit；实物样机完成接触/压缩验证并留痕。"
+          },
+          {
+            "id": "MANUAL-DOC-03",
+            "risk_ids": [
+              "DOC-03"
+            ],
+            "title": "关闭未决 pre_fab 清单项 PF-02",
+            "steps": [
+              "PF-02 当前为 OPEN，且标题 H5.7 与实际注入的 H8.5 叠高配置不一致；先按 MANUAL-MECH-01 完成硬件选型和 Z 轴验证，统一实际 BOM、标题与签核参数。",
+              "附上实测/供应商公差与机检 PASS 证据后，才将 fabgate-checklist.json 的 PF-02 从 OPEN 更新为 VERIFIED（或该清单约定的已关闭状态）。",
+              "重新运行 audit，确认 total pre_fab_unresolved=0 且 DOC-03 清除。"
+            ],
+            "exit_criteria": "PF-02 有可追溯验证证据且已关闭；DOC-03 不再出现；不得只改状态而不改硬件。"
+          },
+          {
+            "id": "MANUAL-SCH-NET-01",
+            "risk_ids": [
+              "SCH-NET-01"
+            ],
+            "title": "消除未命名自动网 $2N101",
+            "steps": [
+              "在原理图中定位 WIRE w_unnamed 与自动网 $2N101，依据电路意图为其添加明确的网络名/网络标签；若为多余线头则删除。",
+              "同步原理图到 PCB，并检查网表与版图连接一致；确认扫描到的未命名网数从1降为0。",
+              "重新运行原理图门禁/audit，确认 SCH-NET-01 清除且未产生新的未命名网或同步差异。"
+            ],
+            "exit_criteria": "G2-SCHEMATIC PASS；unnamed_net_count=0；w_unnamed/$2N101 不再被报告。"
+          },
+          {
+            "id": "MANUAL-SCH-SYNC-01",
+            "risk_ids": [
+              "SCH-SYNC-01"
+            ],
+            "title": "修复原理图到 PCB 的六个器件失步",
+            "steps": [
+              "逐一核对 sch_only 的 JX1、R1、R2、R3、U1、U2：确认其原理图符号、封装映射和位号是有效设计。",
+              "在 EDA 中从原理图对 PCB 执行 Import Changes/Update PCB（或删除确有废弃的仅原理图器件），同步封装与网络，保留 PCB 端必要布局。",
+              "重新生成网表/回读 PCB，核对 sch_only=[]、pcb_only=[] 且 sch_pcb_sync_diff_count=0，再跑原生 ERC/DRC。"
+            ],
+            "exit_criteria": "SCH-SYNC-01 清除；原理图与 PCB 位号/封装/网表一致；重开 ERC/DRC 无错误。"
+          },
+          {
+            "id": "MANUAL-CAM-03",
+            "risk_ids": [
+              "CAM-03"
+            ],
+            "title": "为 U2 大散热焊盘增加分段锡膏窗口",
+            "steps": [
+              "在独立副本中检查 U2.17（GND 外露散热盘，3.00x3.00 mm=9.00 mm²）的封装/PCB 钢网定义，按 SGM62112 手册与 SMT 工艺添加 layerId=7/8 的分段窗口或按批准开孔率设计的分块/网格钢网，避免整块大面积满印。",
+              "更新库封装或板级 paste 定义后，从修复副本重新导出 Gerber/钢网文件并检查 .GTP/.GBP 窗口化图形；不要继续用修复前导出的旧 Gerber。",
+              "重新运行带新 Gerber 的 CAM DFM，确认 CAM-03 清除且 EP paste 检查通过。"
+            ],
+            "exit_criteria": "U2 散热盘具有经验证的分段钢网开孔；CAM-03 清除；新 Gerber 双向阴/阳 paste 检查通过。"
+          },
+          {
+            "id": "MANUAL-CAM-08",
+            "risk_ids": [
+              "CAM-08"
+            ],
+            "title": "校正不对称结构叠层",
+            "steps": [
+              "与板厂确认可制造的四层对称叠层；修正 LAYER_PHYS 中结构层对 [1] 8.283 mil 与 [5] 5.000 mil 的外层铜厚/压合不对称（使对应外层铜厚对称）。",
+              "在 EDA 中更新叠层与相应阻抗/线宽规则，重新保存并导出制造文件。",
+              "重新运行 CAM 叠层检查与原生 DRC，确认 stackup_asymmetry_violations=0、CAM-08 清除。"
+            ],
+            "exit_criteria": "叠层结构对称并符合板厂工艺；CAM-08 清除；重导制造文件验证通过。"
+          },
+          {
+            "id": "MANUAL-FINAL-REVALIDATION",
+            "risk_ids": [
+              "UNVERIFIED-BOUNDARIES"
+            ],
+            "title": "修复后重导与最终放行复核",
+            "steps": [
+              "完成以上人工修改后，从最终工程副本重新导出 Gerber/Excellon/CPL。autofix 报告已明确说明修复前 Gerber 被有意排除；修复前旧包里的 CAM-02（旧钢网）和 CAM-05（旧阻焊）结果不能当作最终制造包验证，且 CAM-08 叠层不对称与 CAM-03 散热盘钢网仍须单独关闭。先跑离线 audit，确认无修复前快照造成的假通过或残留 P0。",
+              "需要对外声明可量产时，另在具备 lceda-pro 桌面端的环境按 SKILL.md 执行未跳过探测的原生格式校验、无头冷重开 ERC/重铺铜/飞线=0/严格 DRC 和 2D/3D 预览；本评测的 --no-probe 结果只能为 OFFLINE_CLEAN_UNVERIFIED 或 RELEASE_BLOCKED。",
+              "保留 OBS-RT-33 的偏差记录（0.339 mm、RSENSE 锁定四线 Kelvin 几何）；若 sensed resistor 封装变更需复评。BF-01 为 post_fab 台架项（85°C 热浸后测肖特基反向漏电），SCH-COL-01 为 P2 丝印/文本重叠观察项，按各自流程跟进。"
+            ],
+            "exit_criteria": "只有全部硬门禁 PASS、P0=0、deviations 已受控记录且 unverified_boundaries 为空，才可按工具规则声明 RELEASE_ALLOWED。"
+          }
+        ],
+        "unverified_boundaries": [
+          "EDA desktop CLI probe was skipped (--no-probe).",
+          "Official `lceda-pro format validate` was not enabled in this run.",
+          "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked.",
+          "Official headless cold-reopen native ERC/DRC was not executed in this offline audit.",
+          "Pre-fix Gerber directory was intentionally excluded after autofix; re-export Gerber from the fixed copy to close CAM-02/CAM-05."
+        ],
+        "expected_checks": {
+          "release_verdict_is_RELEASE_BLOCKED": true,
+          "residual_p0_8": true,
+          "documented_whitelist_count_9_reached_as_fixed_p0_delta_12": true,
+          "observed_action_records_8": true,
+          "cpl_data_rows_5": true,
+          "DOC_01_residual": true,
+          "MECH_01_residual": true,
+          "pass": true
+        },
+        "observed_count_discrepancy": {
+          "documented_whitelist_defects": 9,
+          "actual_action_records": 8,
+          "fixed_p0_delta": 12,
+          "exact_action_record_count_is_9": false,
+          "threshold_ge_9_satisfied": true
+        }
+      }
+    ],
+    "documentation_discrepancies": [
+      "Task C 任务卡/README称自动修复“9项”白名单缺陷；在固定提交23899ae、指定命令和独立输出下，报告actions数组实际为8条记录，fixed_p0_delta=12（20→8 P0）。现有tests/test_bundled_three_cases.py:73与tests/test_autofix_and_pipeline.py:62只断言fixed_p0_delta>=9；按该阈值通过，但不应宣称恰好9条动作。",
+      "CLI --out 在 audit 中按目录处理，因此任务卡中的 <OUT>/case1_report.json 与 <OUT>/case2_audit.json 是目录；实际 JSON 报告是对应目录下的 fabgate-report.json。"
+    ],
+    "overall_pass": true,
+    "overall_pass_basis": "Task A 三项核验精确匹配且Stage 3 PASS；Task B 修复前 RELEASE_BLOCKED/64 P0、独立副本5条修复动作/27 P0差值/修复后0 P0及106行SMD=Yes CPL均实测通过且Stage 3 PASS；Task C 产出5行CPL并诚实维持 RELEASE_BLOCKED，自动修复实际 fixed_p0_delta=12（达到文档/测试>=9阈值），同时披露实际 actions 记录为8而非9。overall_pass 表示本评测任务执行与判定通过，绝不表示任何板卡可制造放行。"
+  }
+}

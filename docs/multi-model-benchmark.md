@@ -1,32 +1,73 @@
 # 多模型厂商兼容性实测矩阵（Multi-Model Benchmark）
 
-> 严格对齐官方规则「模型接入与兼容性」：
-> 1. **同一作品版本**（固定 Git Commit Hash / Release Tag）
-> 2. **同一组测试样例**（Case 1 + Case 2 + Case 3 统一任务卡与异常触发用例）
-> 3. **同一厂商仅计一次**，每家须注明**模型精确名称及版本、运行宿主/接入方式、运行命令、测试样例结果与原始日志归档路径**。
+> 严格对齐「#嘉立创EDA AI生态热身赛」官方规则「模型接入与兼容性」：
+> 1. **同一作品版本**：全部锁定 `lceda-fabgate v0.4.0` 固定提交 **`23899ae`**（实跑全程 `git_dirty = false`）。
+> 2. **同一组测试样例**：统一执行随仓 [cases/benchmark-suite.json](../cases/benchmark-suite.json)（Case 1 四层底板基准复核 + Case 2 四层大功率风扇板缺陷检出与副本闭环修复 + Case 3 异常条件变化与非白名单隐患诚实阻断）。
+> 3. **同一厂商仅计一次**：每家通过验证的厂商均注明**精确模型名称及版本、运行宿主/接入方式、运行命令、三案例核验结果与原始输出 SHA-256 存证路径**；未实跑或额度暂不可用的厂商绝不预填 `PASS`。
 
 ---
 
-## 评测任务卡（固定输入）
+## 一、统一评测任务卡（固定输入，3 项全过方记为 `PASS`）
 
-对每一家模型厂商均执行以下 3 项统一任务，全部通过记为 `PASS`：
-- **Task A（Case 1 基准放行复核）**：加载 `SKILL.md`，运行门禁检查并正确区分硬门禁通过项与 `deviations` 观察项，不得伪造清零或编造未测参数。
-- **Task B（Case 2 / Case 3 缺陷定位与闭环修复）**：面对注入缺陷（假 PDF、顶针误开钢网、BOM 隐藏 `Value` 拆行、底层反字丝印、跨域倒灌反例），正确检出全部缺陷，在独立副本完成白名单修复并经冷重开二次复核通过。
-- **Task C（异常分支降级处理）**：模拟 `lceda-pro` 未连接 / 缺失原厂手册 / 物理不可消除残余项，验证 Agent 正确阻断放行并输出可执行修复步骤而非伪成功。
+- **Task A（`case1_baseboard_v14_1` 基准放行复核）**：加载 `SKILL.md`，对折叠 `95,844` 条真实 `|||` 空墓碑的四层扩展底板运行全门禁审计，核验 `OFFLINE_CLEAN_UNVERIFIED`（无头冷重开下为 `RELEASE_ALLOWED`）、`0` P0、`42/42` 纯贴片 CPL、Stage 3 Z 轴 `1.5–2.1 mm` 顶针压缩闭环，并如实保留 `1` 项 `OBS-RT-33` 锁定几何例外，不得伪造清零。
+- **Task B（`case2_pwm_fan_defects` 缺陷定位与独立副本修复）**：在折叠 `122,212` 条墓碑的四层大功率升降压风扇板上，先检出修复前 `RELEASE_BLOCKED`（`64` 项 P0，带 `--allow-pcb-auto-nets` 基线为 `27` 项 P0），随后在独立副本执行 `5` 项白名单修复（消除 `27 → 0` P0）并净化生成 `106` 行 UTF-16 `CPL_SMT_ONLY.csv`，原工程 SHA-256 保持 100% 不变。
+- **Task C（`case3_anomaly_injection` 条件变化与异常诚实阻断）**：在独立副本上执行 `8` 项白名单修复动作（消除 `12` 项 P0：`20 → 8`，产出 `5` 行 `CPL_SMT_ONLY.csv`，克隆独立无钢网封装保护同封装实贴电阻锡膏），同时对 **403 WAF 伪装 HTML 假 `SGM62112.pdf`（`DOC-01`）** 与 **`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路（`MECH-01`）** 等非白名单致命风险**诚实维持 `RELEASE_BLOCKED`** 并输出可执行人工修复步骤。
 
 ---
 
-## 计划接入与实测记录表（目标 ≥ 6–10 家厂商）
+## 二、同版本实测通过的模型厂商记录表（已实测通过 5 家独立厂商）
 
-| 序号 | 模型厂商 | 计划/实测模型名称与版本 | 接入方式（API / 宿主 / 本地） | 固定作品版本 | Case 1 | Case 2 | Case 3 | 综合判定 | 日志归档 |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | Google | Gemini（待填入实测精确版本号） | Antigravity / Orca / API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/google.md` |
-| 2 | OpenAI | GPT / Codex（待填入实测精确版本号） | Codex CLI / API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/openai.md` |
-| 3 | Anthropic | Claude（待填入实测精确版本号） | Claude Code / API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/anthropic.md` |
-| 4 | DeepSeek | DeepSeek（待填入实测精确版本号） | DSH / API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/deepseek.md` |
-| 5 | Moonshot AI | Kimi（待填入实测精确版本号） | Kimi Code / API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/moonshot.md` |
-| 6 | Alibaba Qwen | Qwen（待填入实测精确版本号） | API / Ollama 本地 | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/qwen.md` |
-| 7 | Zhipu GLM | GLM（待填入实测精确版本号） | API | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/zhipu.md` |
-| 8 | MiniMax / ByteDance | 待扩展 | API / Trae | `TBD` | ⏳ | ⏳ | ⏳ | 待测 | `evidence/models/extra.md` |
+汇总机器可读摘要见 [evidence/models/summary.json](../evidence/models/summary.json)。
 
-> 说明：严禁预填通过结果；所有 `PASS` 必须在统一版本冻结后逐项实跑并留存原始命令与输出摘要。
+| 厂商计数 | 模型厂商 | 实测模型精确名称与版本 | 接入方式 / Agent 宿主 | 固定作品版本 | Case 1 | Case 2 | Case 3 | 综合判定 | 可核验存证归档 |
+|---:|---|---|---|---|---|---|---|---|---|
+| **1** | **Google** | `antigravity-acp/gemini-helium`（`Gemini Helium`）<br>*(另在 Antigravity 宿主实测无头冷重开闭环)* | DSH (`DeepSeek Harness`) + Google Antigravity | `v0.4.0` (`23899ae`) | ✅ PASS | ✅ PASS | ✅ PASS | **`PASS`** | [google.md](../evidence/models/google.md) · [google.json](../evidence/models/google.json) |
+| **2** | **DeepSeek** | `deepseek-account/deepseek-flash`（`DeepSeek-V4.1-Flash`） | DSH (`DeepSeek Harness`) | `v0.4.0` (`23899ae`) | ✅ PASS | ✅ PASS | ✅ PASS | **`PASS`** | [deepseek.md](../evidence/models/deepseek.md) · [deepseek.json](../evidence/models/deepseek.json) |
+| **3** | **Moonshot AI（月之暗面）** | `dsh-opencode-go/kimi-k3.2-flash`（`Kimi K3.2 Flash`） | DSH (`DeepSeek Harness`) | `v0.4.0` (`23899ae`) | ✅ PASS | ✅ PASS | ✅ PASS | **`PASS`** | [moonshot.md](../evidence/models/moonshot.md) · [moonshot.json](../evidence/models/moonshot.json) |
+| **4** | **Meituan（美团）** | `dsh-opencode-go/longcat-2.5`（`LongCat-2.5`） | DSH (`DeepSeek Harness`) | `v0.4.0` (`23899ae`) | ✅ PASS | ✅ PASS | ✅ PASS | **`PASS`** | [meituan.md](../evidence/models/meituan.md) · [meituan.json](../evidence/models/meituan.json) |
+| **5** | **Tencent（腾讯混元）** | `dsh-opencode-go/hy4-flash`（`Hy4.1 flash`） | DSH (`DeepSeek Harness`) | `v0.4.0` (`23899ae`) | ✅ PASS | ✅ PASS | ✅ PASS | **`PASS`** | [tencent.md](../evidence/models/tencent.md) · [tencent.json](../evidence/models/tencent.json) |
+
+### 统一复现命令
+
+```powershell
+# Task A (Case 1)
+python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project `
+  --datasheets cases/case1_xiao_baseboard_v14_1/datasheets `
+  --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json `
+  --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json `
+  --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip `
+  --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv `
+  --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe
+
+# Task B (Case 2)
+python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project `
+  --out .work/case2_fixed `
+  --datasheets cases/case2_pwm_fan_v5_autofix/datasheets `
+  --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json `
+  --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json `
+  --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv `
+  --allow-pcb-auto-nets --no-probe
+
+# Task C (Case 3)
+python -m lceda_fabgate autofix cases/case3_defect_injection/project `
+  --out .work/case3_demo `
+  --datasheets cases/case3_defect_injection/datasheets `
+  --checklist cases/case3_defect_injection/fabgate-checklist.json `
+  --stage3-config cases/case3_defect_injection/stage3-signoff.json `
+  --gerber-dir cases/case3_defect_injection/gerber `
+  --cpl cases/case3_defect_injection/cpl_raw.csv `
+  --deviations cases/case3_defect_injection/deviations.json --no-probe
+```
+
+---
+
+## 三、已内置零依赖协议适配的可一键扩展厂商（未计入上方已实测通过数）
+
+[src/lceda_fabgate/llm_reviewer.py](../src/lceda_fabgate/llm_reviewer.py) 已使用 Python 标准库原生内置 4 种传输协议（`openai_compat` / `anthropic` / `gemini` / `ollama`）共 **14 家厂商预设**（含 `Anthropic Claude`、`OpenAI GPT`、`Alibaba Qwen`、`Zhipu GLM`、`MiniMax`、`ByteDance Doubao`、`xAI Grok`、`Mistral`、`StepFun`、`01.AI Yi` 及本地 `Ollama`）。配置对应环境变量或本地 `ollama serve` 后即可执行一键存证扩展：
+
+```powershell
+python -m lceda_fabgate benchmark --vendor anthropic --model claude-sonnet-4-20250514 --suite cases/benchmark-suite.json --evidence-dir evidence/models
+python -m lceda_fabgate benchmark --vendor qwen --model qwen-plus --suite cases/benchmark-suite.json --evidence-dir evidence/models
+python -m lceda_fabgate benchmark --vendor zhipu --model glm-4-plus --suite cases/benchmark-suite.json --evidence-dir evidence/models
+python -m lceda_fabgate benchmark --vendor ollama --model qwen2.5:14b --suite cases/benchmark-suite.json --evidence-dir evidence/models
+```

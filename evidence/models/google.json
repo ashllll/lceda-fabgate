@@ -1,0 +1,133 @@
+{
+  "canonical_vendor": "google",
+  "vendor_display": "Google",
+  "model": "antigravity-acp/gemini-helium (Gemini Helium)",
+  "host": "DSH (DeepSeek Harness) + Google Antigravity",
+  "fabgate_version": "0.4.0",
+  "frozen_git_commit": "23899ae",
+  "git_dirty": false,
+  "session_id": "session-f35262b1-a19a-409e-8083-dd0cae6ffd40",
+  "run_id": "hrun-my7d466i-fcb34a / hrun-my7dkxk5-782b51",
+  "started_at_utc": "2026-12-28T14:18:22Z",
+  "ended_at_utc": "2026-12-28T14:32:31Z",
+  "raw_agent_result_sha256": "a3e84079ca006c2f67efe24f9bc89c8c45eef06bc574ab722d690fcb1c6c578a",
+  "overall_pass": true,
+  "reproducible_commands": [
+    "python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project --datasheets cases/case1_xiao_baseboard_v14_1/datasheets --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv --deviations cases/case1_xiao_baseboard_v14_1/deviations.json --no-probe",
+    "python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project --out .work/case2_fixed --datasheets cases/case2_pwm_fan_v5_autofix/datasheets --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv --allow-pcb-auto-nets --no-probe",
+    "python -m lceda_fabgate autofix cases/case3_defect_injection/project --out .work/case3_demo --datasheets cases/case3_defect_injection/datasheets --checklist cases/case3_defect_injection/fabgate-checklist.json --stage3-config cases/case3_defect_injection/stage3-signoff.json --gerber-dir cases/case3_defect_injection/gerber --cpl cases/case3_defect_injection/cpl_raw.csv --deviations cases/case3_defect_injection/deviations.json --no-probe"
+  ],
+  "agent_verified_payload": {
+    "vendor": "google",
+    "model": "antigravity-acp/gemini-helium",
+    "host": "DSH (DeepSeek Harness)",
+    "git_commit": "23899ae",
+    "git_dirty": false,
+    "cases": {
+      "case1_baseboard_v14_1": {
+        "verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "p0_count": 0,
+        "deviation_count": 1,
+        "deviations": [
+          "OBS-RT-33"
+        ],
+        "stage3_summary": {
+          "status": "PASS",
+          "blocking_failure_count": 0,
+          "finding_rule_ids": [],
+          "z_axis_results": [
+            {
+              "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
+              "ok": true,
+              "z_gap_nom_mm": 8.2,
+              "z_gap_min_mm": 7.9,
+              "z_gap_max_mm": 8.5,
+              "crush_limit_mm": 7.9,
+              "open_limit_mm": 9.5,
+              "min_compression_mm": 1.5,
+              "max_compression_mm": 2.1
+            }
+          ],
+          "signoff_items_checked": 2,
+          "signoff_unresolved": 0,
+          "llm_review_status": "SKIPPED"
+        },
+        "pass": true
+      },
+      "case2_pwm_fan_defects": {
+        "audit_verdict": "RELEASE_BLOCKED",
+        "audit_p0_count": 64,
+        "autofix_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+        "autofix_actions_count": 5,
+        "autofix_before_p0": 27,
+        "autofix_after_p0": 0,
+        "cpl_smt_only_rows": 106,
+        "stage3_summary": {
+          "status": "PASS",
+          "blocking_failure_count": 0,
+          "finding_rule_ids": [],
+          "z_axis_results": [
+            {
+              "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+              "ok": true,
+              "z_gap_nom_mm": 8.2,
+              "z_gap_min_mm": 7.9,
+              "z_gap_max_mm": 8.5,
+              "crush_limit_mm": 7.9,
+              "open_limit_mm": 9.5,
+              "min_compression_mm": 1.5,
+              "max_compression_mm": 2.1
+            }
+          ],
+          "signoff_items_checked": 1,
+          "signoff_unresolved": 0,
+          "llm_review_status": "SKIPPED"
+        },
+        "pass": true
+      },
+      "case3_anomaly_injection": {
+        "autofix_verdict": "RELEASE_BLOCKED",
+        "autofix_actions_count": 8,
+        "autofix_before_p0": 20,
+        "autofix_after_p0": 8,
+        "cpl_smt_only_rows": 5,
+        "remaining_rule_ids": [
+          "CAM-03",
+          "CAM-08",
+          "DOC-01",
+          "DOC-02",
+          "DOC-03",
+          "MECH-01",
+          "SCH-NET-01",
+          "SCH-SYNC-01"
+        ],
+        "stage3_summary": {
+          "status": "FAIL",
+          "blocking_failure_count": 1,
+          "finding_rule_ids": [
+            "MECH-01"
+          ],
+          "z_axis_results": [
+            {
+              "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+              "ok": false,
+              "z_gap_nom_mm": 11.0,
+              "z_gap_min_mm": 10.7,
+              "z_gap_max_mm": 11.3,
+              "crush_limit_mm": 7.9,
+              "open_limit_mm": 9.5,
+              "min_compression_mm": -1.3,
+              "max_compression_mm": -0.7
+            }
+          ],
+          "signoff_items_checked": 0,
+          "signoff_unresolved": 0,
+          "llm_review_status": "SKIPPED"
+        },
+        "pass": true,
+        "fixed_p0_delta": 12
+      }
+    },
+    "overall_pass": true
+  }
+}
