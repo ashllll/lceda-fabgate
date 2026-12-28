@@ -318,17 +318,20 @@ def _audit_drafting_conventions(
     if has_a4_frame:
         for rect in doc.by_type("RECT"):
             pl = rect.payload
-            if "dotX1" in pl and "dotX2" in pl and "dotY1" in pl and "dotY2" in pl:
-                x1, x2 = sorted((float(pl["dotX1"]), float(pl["dotX2"])))
-                y1, y2 = sorted((float(pl["dotY1"]), float(pl["dotY2"])))
-            elif "x" in pl and "y" in pl and "width" in pl and "height" in pl:
-                rx, ry = float(pl["x"]), float(pl["y"])
-                rw, rh = float(pl["width"]), float(pl["height"])
-                x1, x2 = sorted((rx, rx + rw))
-                y1, y2 = sorted((ry, ry + rh))
-            else:
+            try:
+                if "dotX1" in pl and "dotX2" in pl and "dotY1" in pl and "dotY2" in pl:
+                    x1, x2 = sorted((float(pl["dotX1"]), float(pl["dotX2"])))
+                    y1, y2 = sorted((float(pl["dotY1"]), float(pl["dotY2"])))
+                elif "x" in pl and "y" in pl and "width" in pl and "height" in pl:
+                    rx, ry = float(pl["x"]), float(pl["y"])
+                    rw, rh = float(pl["width"]), float(pl["height"])
+                    x1, x2 = sorted((rx, rx + rw))
+                    y1, y2 = sorted((ry, ry + rh))
+                else:
+                    continue
+            except (TypeError, ValueError):
                 continue
-            if y1 < 190.0 and x2 > 460.0:
+            if y1 < 230.0 and x2 > 445.0:
                 obs.append(
                     Finding(
                         rule_id="SCH-SH-03",
@@ -336,7 +339,7 @@ def _audit_drafting_conventions(
                         category="schematic_layout",
                         message=(
                             f"Partition box [{x1:.0f}, {x2:.0f}] × [{y1:.0f}, {y2:.0f}] intrudes into "
-                            "A4 title-block keepout (Y < 190 and X_right > 460)."
+                            "A4 title-block keepout (Y < 230 requires X_right <= 445)."
                         ),
                         location=doc.source_file,
                         evidence={"record_id": rect.record_id, "bbox": [x1, y1, x2, y2]},
@@ -351,10 +354,14 @@ def _find_single_pin_named_nets(snapshot: ProjectSnapshot) -> list[Finding]:
         return []
     pads_by_net: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for pad in snapshot.placed_pads:
+        if pad.is_free_pad:
+            continue
         net = (pad.net_name or "").strip()
         if not net or AUTO_NET_RE.match(net):
             continue
         des = (pad.designator or "").strip()
+        if not des:
+            continue
         pads_by_net[net].append((des, pad.pad_num))
 
     findings: list[Finding] = []

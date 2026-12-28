@@ -70,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Stage 2B: Schematic gate
     p_sch = sub.add_parser("check-sch", help="Run schematic hygiene ($xN*, SCH-LB-11 BOM split, collisions)")
     p_sch.add_argument("project", help="Path to EasyEDA Pro project or .esch2 file")
+    p_sch.add_argument("--sch-png-dir", help="Optional exported schematic sheet PNG folder for mtime freshness check")
     p_sch.add_argument("--format-validate", action="store_true", help="Invoke official `lceda-pro format validate --lenient`")
 
     # Stage 3: Electrical & mechanical zero-trust gate (+ optional multi-vendor LLM)
@@ -112,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--cpl", help="Optional raw CPL CSV/XLSX")
     p_audit.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
     p_audit.add_argument("--firmware", help="Optional ESPHome YAML / C header / JSON pinmap for hardware-firmware parity")
+    p_audit.add_argument("--sch-png-dir", help="Optional exported schematic sheet PNG folder for mtime freshness check")
     p_audit.add_argument("--deviations", help="Optional deviations JSON")
     p_audit.add_argument("--vendor", help="Optional LLM vendor for Stage 3 hybrid review")
     p_audit.add_argument("--model", help="Optional LLM model override")
@@ -138,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--cpl", help="Optional raw CPL CSV/XLSX to purify into CPL_SMT_ONLY.{csv,xlsx}")
     p_fix.add_argument("--bom", help="Optional BOM CSV/XLSX for BOM-vs-CPL SMD reconciliation")
     p_fix.add_argument("--firmware", help="Optional ESPHome YAML / C header / JSON pinmap for hardware-firmware parity")
+    p_fix.add_argument("--sch-png-dir", help="Optional exported schematic sheet PNG folder for mtime freshness check")
     p_fix.add_argument("--deviations", help="Optional deviations JSON")
     p_fix.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout")
     p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
@@ -238,7 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     else sorted(f for f in root.rglob("*") if f.is_file() and f.suffix.lower() == ".esch2")
                 )
                 fv = [runner.format_validate(f, lenient=True) for f in files]
-        gate = run_schematic_gate(snap, format_validate_results=fv)
+        gate = run_schematic_gate(snap, format_validate_results=fv, sch_png_dir=args.sch_png_dir)
         _print_json(gate.to_dict())
         return 0 if gate.status == "PASS" else 1
 
@@ -299,6 +302,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cpl_path=args.cpl,
             bom_path=args.bom,
             firmware_path=args.firmware,
+            sch_png_dir=args.sch_png_dir,
             deviations_path=args.deviations,
             llm_config=_build_llm_config(args),
             probe_eda=not args.no_probe,
@@ -327,6 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cpl_path=args.cpl,
             bom_path=args.bom,
             firmware_path=args.firmware,
+            sch_png_dir=args.sch_png_dir,
             deviations_path=args.deviations,
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,

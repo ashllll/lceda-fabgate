@@ -35,8 +35,8 @@ from .wal_parser import MIL_TO_MM, ComponentMeta, ProjectSnapshot
 RAIL_CLAMP_ESD_TOKENS = ("USBLC6", "SRV05", "PRTR5V0", "SP0502", "TVS05")
 DUAL_SCHOTTKY_OR_TOKENS = ("BAT54C", "BAT54A", "BAT54", "BAS70-05", "RB521")
 BUCK_5V_TOKENS = ("TPS54202", "TPS54302", "MP2315", "MP1584", "SY8303", "LM2596")
-SCHOTTKY_TOKENS = ("SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "BAT54", "SL44")
-POWER_SCHOTTKY_TOKENS = ("SS54", "SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "SL44")
+SCHOTTKY_TOKENS = ("SS54", "SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "BAT54", "SL44")
+POWER_SCHOTTKY_TOKENS = tuple(t for t in SCHOTTKY_TOKENS if t != "BAT54")
 DCDC_IC_TOKENS = ("TPS5528", "TPS54", "LM51", "LM25", "MP23", "MP15", "SGM62", "SY8", "MT36", "TPS61")
 UNIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?A\b", re.IGNORECASE)
 BIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?CA\b", re.IGNORECASE)
@@ -46,7 +46,7 @@ USB_VBUS_NET_RE = re.compile(r"(?:^|_)(?:VBUS|USB_?5V|USB_?VBUS)(?:$|_)", re.IGN
 USB_SIGNAL_NET_RE = re.compile(r"(?:USB|VBUS|D\+|D-|_DP$|_DM$|_DN$)", re.IGNORECASE)
 MCU_EN_NET_RE = re.compile(r"(?:^|_)(?:XIAO_?EN|CHIP_?PU|MCU_?EN|NRST|ESP_?EN|EN)(?:$|_)", re.IGNORECASE)
 LOCAL_VCC_NET_RE = re.compile(r"(?:^|_)VCC(?:_|$)|INTVCC|DRVCC", re.IGNORECASE)
-RAW_BAT_CONN_RE = re.compile(r"^(?:J_?BAT|BT\d*|CN_?BAT)", re.IGNORECASE)
+RAW_BAT_CONN_RE = re.compile(r"^(?:J_?BAT|BAT\d*|BT\d*|CN_?BAT|J_?DC|DC\d*)", re.IGNORECASE)
 
 
 @dataclass
@@ -300,7 +300,10 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
                 continue
             peers = net_to_comps.get(net, set()) - {des}
             direct_mcu_or_pogo = [
-                p for p in peers if p.upper().startswith(("U", "IC", "PG", "TP"))
+                p
+                for p in peers
+                if p.upper().startswith(("U", "IC", "PG", "JX"))
+                or p.upper() in {"TP_EN", "TP_RST", "TP_NRST"}
             ]
             if direct_mcu_or_pogo:
                 findings.append(

@@ -108,36 +108,48 @@ def _detect_family_from_text(text: str) -> tuple[str, bool]:
         return "esp32c6", is_xiao
     if "esp32s3" in low or "esp32-s3" in low:
         return "esp32s3", is_xiao
-    return "esp32s3", is_xiao
+    return "generic", is_xiao
+
+
+def _strip_all_comments(text: str, suffix: str) -> str:
+    prefix = "#" if suffix in {".yaml", ".yml"} else "//"
+    return "\n".join(_strip_line_comment(ln, prefix) for ln in text.splitlines())
 
 
 def parse_firmware_spec(firmware_path: str | Path) -> FirmwareSpec:
     """Parse GPIO bindings, I²C bus pins/addresses, and target MCU family from YAML/C/JSON."""
     p = Path(firmware_path).resolve()
     text = p.read_text(encoding="utf-8", errors="replace")
-    fam, is_xiao = _detect_family_from_text(text)
+    suffix = p.suffix.lower()
+    uncommented = _strip_all_comments(text, suffix)
+    fam, is_xiao = _detect_family_from_text(uncommented if suffix != ".json" else text)
     spec = FirmwareSpec(
         source_path=str(p).replace("\\", "/"),
         mcu_family=fam,
         is_xiao_carrier=is_xiao,
-        uses_usb_serial_jtag=("USB_SERIAL_JTAG" in text.upper()),
+        uses_usb_serial_jtag=("USB_SERIAL_JTAG" in uncommented.upper()),
     )
 
-    suffix = p.suffix.lower()
     if suffix == ".json":
         obj = json.loads(text)
         if isinstance(obj, dict):
             if obj.get("board"):
                 spec.mcu_family, spec.is_xiao_carrier = _detect_family_from_text(str(obj["board"]))
+            d_map_json = XIAO_D_TO_GPIO.get(spec.mcu_family, XIAO_D_TO_GPIO["esp32s3"])
             for role, pin_val in (obj.get("pins") or {}).items():
-                m = re.search(r"(\d+)", str(pin_val))
-                if m:
+                pval_u = str(pin_val).strip().upper().replace("XIAO_", "")
+                if pval_u in d_map_json:
+                    g = d_map_json[pval_u]
+                else:
+                    m = re.search(r"(\d+)", str(pin_val))
+                    if not m:
+                        continue
                     g = int(m.group(1))
-                    spec.gpios[g].append(str(role))
-                    if str(role).lower() == "sda":
-                        spec.i2c_sda_gpio = g
-                    elif str(role).lower() == "scl":
-                        spec.i2c_scl_gpio = g
+                spec.gpios[g].append(str(role))
+                if str(role).lower() == "sda":
+                    spec.i2c_sda_gpio = g
+                elif str(role).lower() == "scl":
+                    spec.i2c_scl_gpio = g
             for dev, addr_val in (obj.get("i2c_addresses") or {}).items():
                 addr = int(str(addr_val), 0)
                 spec.i2c_addresses.append((addr, str(dev)))
@@ -218,6 +230,27 @@ def parse_firmware_spec(firmware_path: str | Path) -> FirmwareSpec:
         m_hex = re.match(r"^#define\s+([A-Za-z0-9_]*ADDR[A-Za-z0-9_]*)\s+(0x[0-9A-Fa-f]+)\b", ln)
         if m_hex:
             spec.i2c_addresses.append((int(m_hex.group(2), 16), m_hex.group(1)))
+        m_ce = re.match(
+            r"^(?:static\s+)?(?:constexpr|const)\s+(?:int|uint8_t|uint32_t|gpio_num_t|auto)\s+([A-Za-z0-9_]+)\s*=\s*(?:GPIO_NUM_(\d+)|GPIO(\d+)|(XIAO_D\d+)|(0x[0-9A-Fa-f]+|\d+))\s*;",
+            ln,
+        )
+        if m_ce:
+            sym_name = m_ce.group(1)
+            if "ADDR" in sym_name.upper() and m_ce.group(5):
+                spec.i2c_addresses.append((int(m_ce.group(5), 0), sym_name))
+            elif m_ce.group(4):
+                dx = m_ce.group(4).replace("XIAO_", "")
+                if dx in d_map:
+                    spec.gpios[d_map[dx]].append(sym_name)
+            elif any(tok in sym_name.upper() for tok in ("PIN", "GPIO", "SDA", "SCL", "PWM", "EN", "LED", "ADC")):
+                nstr = m_ce.group(2) or m_ce.group(3) or m_ce.group(5)
+                if nstr is not None:
+                    g = int(nstr, 0)
+                    spec.gpios[g].append(sym_name)
+                    if "SDA" in sym_name.upper():
+                        spec.i2c_sda_gpio = g
+                    elif "SCL" in sym_name.upper():
+                        spec.i2c_scl_gpio = g
 
     return spec
 
@@ -461,17 +494,25 @@ def run_firmware_gate(
         )
 
     spec = parse_firmware_spec(p)
-    gpio_to_net, net_to_des, has_hw_usb = _extract_hardware_gpio_nets(snapshot, spec.mcu_family)
+    eff_family = spec.mcu_family
+    if eff_family == "generic":
+        for c in snapshot.authoritative_components():
+            det, _ = _detect_family_from_text(f"{c.manufacturer_part} {c.value} {c.footprint}")
+            if det != "generic":
+                eff_family = det
+                break
+
+    gpio_to_net, net_to_des, has_hw_usb = _extract_hardware_gpio_nets(snapshot, eff_family)
     findings: list[Finding] = []
     observations: list[Finding] = []
 
     # 1. Cold-boot strapping pin hardware contention audit
-    sf, so = _audit_strapping_pins(snapshot, spec.mcu_family, gpio_to_net, net_to_des)
+    sf, so = _audit_strapping_pins(snapshot, eff_family, gpio_to_net, net_to_des)
     findings.extend(sf)
     observations.extend(so)
 
     # 2. Native USB D-/D+ GPIO hijack check (`FW-USB-PIN-01`)
-    usb_gpios = NATIVE_USB_GPIOS.get(spec.mcu_family, set())
+    usb_gpios = NATIVE_USB_GPIOS.get(eff_family, set())
     if spec.uses_usb_serial_jtag or has_hw_usb:
         for ug in sorted(usb_gpios):
             if ug in spec.gpios:
@@ -509,24 +550,24 @@ def run_firmware_gate(
             continue
         hw_net = gpio_to_net[gnum]
         peers = net_to_des.get(hw_net, set()) if hw_net else set()
+        has_carrier_headers = bool(peers & mcu_like_holders)
         ext_peers = peers - mcu_like_holders
-        if not hw_net or len(peers) < 2 or not ext_peers:
-            # Allow direct SoC U1 + external component (len(peers) >= 2)
-            if not (hw_net and len(peers) >= 2):
-                findings.append(
-                    Finding(
-                        rule_id="FW-PIN-01",
-                        severity="P0",
-                        category="firmware_pin_unrouted",
-                        message=(
-                            f"Firmware uses GPIO{gnum} ({roles}), but hardware pad is unrouted or "
-                            f"has no external load (net='{hw_net}', attached={sorted(peers)})."
-                        ),
-                        location=spec.source_path,
-                        net=hw_net or None,
-                        evidence={"gpio": gnum, "roles": roles, "attached": sorted(peers)},
-                    )
+        unrouted = (not hw_net) or (len(peers) < 2) or (has_carrier_headers and not ext_peers)
+        if unrouted:
+            findings.append(
+                Finding(
+                    rule_id="FW-PIN-01",
+                    severity="P0",
+                    category="firmware_pin_unrouted",
+                    message=(
+                        f"Firmware uses GPIO{gnum} ({roles}), but hardware pad is unrouted or "
+                        f"has no external load (net='{hw_net}', attached={sorted(peers)})."
+                    ),
+                    location=spec.source_path,
+                    net=hw_net or None,
+                    evidence={"gpio": gnum, "roles": roles, "attached": sorted(peers)},
                 )
+            )
 
     # 4. I²C SDA/SCL swap check (`FW-I2C-SWAP-01`) & pull-up presence (`FW-I2C-PULLUP-01`)
     if spec.i2c_sda_gpio is not None and spec.i2c_sda_gpio in gpio_to_net:

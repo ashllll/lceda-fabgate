@@ -85,6 +85,7 @@ def run_audit(
     cpl_path: str | Path | None = None,
     bom_path: str | Path | None = None,
     firmware_path: str | Path | None = None,
+    sch_png_dir: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
@@ -137,6 +138,7 @@ def run_audit(
         snapshot,
         format_validate_results=sch_fv,
         allow_pcb_auto_nets=allow_pcb_auto_nets,
+        sch_png_dir=sch_png_dir,
     )
     gates.append(g2)
 
@@ -230,6 +232,7 @@ def run_autofix_pipeline(
     cpl_path: str | Path | None = None,
     bom_path: str | Path | None = None,
     firmware_path: str | Path | None = None,
+    sch_png_dir: str | Path | None = None,
     deviations_path: str | Path | None = None,
     stage3_config_path: str | Path | None = None,
     z_axis_specs: list[ZAxisStackupSpec] | None = None,
@@ -256,6 +259,7 @@ def run_autofix_pipeline(
         cpl_path=cpl_path,
         bom_path=bom_path,
         firmware_path=firmware_path,
+        sch_png_dir=sch_png_dir,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,
@@ -308,6 +312,7 @@ def run_autofix_pipeline(
         cpl_path=after_cpl,
         bom_path=bom_path,
         firmware_path=firmware_path,
+        sch_png_dir=sch_png_dir,
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,

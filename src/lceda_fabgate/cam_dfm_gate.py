@@ -55,6 +55,11 @@ POWER_NET_HINTS = ("VIN", "VBUS", "VCC", "VDD", "GND", "PGND", "SW", "VOUT", "5V
 SW_NET_RE = re.compile(r"(?:^|_)(?:SW\d*|LX\d*|PH\d*)(?:$|_)", re.IGNORECASE)
 
 
+def _effective_pad_size_mm(pad: PlacedPad, pcomp: ComponentMeta | None) -> tuple[float, float]:
+    rot90 = pcomp is not None and (int(round(pcomp.angle)) % 180 == 90)
+    return (pad.height_mm, pad.width_mm) if rot90 else (pad.width_mm, pad.height_mm)
+
+
 def _segment_intersects_box(
     sx: float,
     sy: float,
@@ -850,9 +855,7 @@ def _audit_pcb_snapshot(
                 continue
             if (pad.width_mm * pad.height_mm) >= 2.0:
                 continue
-            rot90 = pcomp is not None and (int(round(pcomp.angle)) % 180 == 90)
-            ew = pad.height_mm if rot90 else pad.width_mm
-            eh = pad.width_mm if rot90 else pad.height_mm
+            ew, eh = _effective_pad_size_mm(pad, pcomp)
             smd_signal_pads.append((pad, pad.world_x_mil * MIL_TO_MM, pad.world_y_mil * MIL_TO_MM, ew / 2.0, eh / 2.0))
 
         econ_via_warned = False
@@ -948,11 +951,15 @@ def _audit_pcb_snapshot(
                     )
                 )
             tnet = str(lp.get("netName") or lp.get("net") or "").strip()
-            if tnet and SW_NET_RE.search(tnet) and "startX" in lp and "endX" in lp:
-                sx, sy = float(lp["startX"]), float(lp["startY"])
-                ex, ey = float(lp["endX"]), float(lp["endY"])
+            if tnet and SW_NET_RE.search(tnet) and "startX" in lp and "endX" in lp and "startY" in lp and "endY" in lp:
+                try:
+                    sx, sy = float(lp["startX"]), float(lp["startY"])
+                    ex, ey = float(lp["endX"]), float(lp["endY"])
+                    lid_int = int(lid)
+                except (TypeError, ValueError):
+                    continue
                 for des, ic_lid, bx1, by1, bx2, by2, _ in ic_bellies:
-                    if des not in warned_belly_ics and int(lid) == ic_lid and _segment_intersects_box(sx, sy, ex, ey, bx1, by1, bx2, by2):
+                    if des not in warned_belly_ics and lid_int == ic_lid and _segment_intersects_box(sx, sy, ex, ey, bx1, by1, bx2, by2):
                         warned_belly_ics.add(des)
                         observations.append(
                             Finding(
@@ -997,21 +1004,18 @@ def _audit_pcb_snapshot(
             if not des.upper().startswith(("U", "IC")) or len(ic_pads) < 6:
                 continue
             pcomp = pcb_comp_by_des.get(des)
-            rot90 = pcomp is not None and (int(round(pcomp.angle)) % 180 == 90)
             found_fine = False
             for i in range(len(ic_pads)):
                 if found_fine:
                     break
                 a = ic_pads[i]
-                aw = a.height_mm if rot90 else a.width_mm
-                ah = a.width_mm if rot90 else a.height_mm
+                aw, ah = _effective_pad_size_mm(a, pcomp)
                 ax, ay = a.world_x_mil * MIL_TO_MM, a.world_y_mil * MIL_TO_MM
                 for j in range(i + 1, len(ic_pads)):
                     b = ic_pads[j]
                     if a.pad_num == b.pad_num or a.layer_id != b.layer_id:
                         continue
-                    bw = b.height_mm if rot90 else b.width_mm
-                    bh = b.width_mm if rot90 else b.height_mm
+                    bw, bh = _effective_pad_size_mm(b, pcomp)
                     bx, by = b.world_x_mil * MIL_TO_MM, b.world_y_mil * MIL_TO_MM
                     center_d = math.hypot(ax - bx, ay - by)
                     if 0.30 <= center_d <= 0.60:
@@ -1177,9 +1181,7 @@ def _audit_gerber_source(
                     continue
 
             pcomp = pcb_comp_by_des.get(pad.designator) or comp
-            rot90 = int(round(pcomp.angle)) % 180 == 90
-            eff_w = pad.height_mm if rot90 else pad.width_mm
-            eff_h = pad.width_mm if rot90 else pad.height_mm
+            eff_w, eff_h = _effective_pad_size_mm(pad, pcomp)
 
             cx_mm = pad.world_x_mil * MIL_TO_MM
             cy_mm = pad.world_y_mil * MIL_TO_MM
@@ -1341,7 +1343,11 @@ def _audit_gerber_source(
         if not silk_shapes or not mask_shapes:
             continue
         for ss in silk_shapes:
-            if any(ms.contains_point(ss.cx, ss.cy, margin_mm=-0.03) for ms in mask_shapes):
+            if any(
+                ms.contains_point(ss.cx, ss.cy, margin_mm=-0.03)
+                or ms.overlaps_box(ss.x1 + 0.03, ss.y1 + 0.03, max(ss.x1 + 0.03, ss.x2 - 0.03), max(ss.y1 + 0.03, ss.y2 - 0.03))
+                for ms in mask_shapes
+            ):
                 silk_on_mask_hits += 1
                 if silk_on_mask_hits <= 10:
                     observations.append(
