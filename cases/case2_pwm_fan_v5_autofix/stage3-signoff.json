@@ -1,0 +1,23 @@
+{
+  "z_axis_stacks": [
+    {
+      "name": "Board B v5 H5.7 Female + PA=4.0mm Male + 10mm Pogo",
+      "female_header_h_mm": 5.7,
+      "female_header_tol_mm": 0.15,
+      "male_plastic_h_mm": 2.5,
+      "male_plastic_tol_mm": 0.15,
+      "pogo_free_h_mm": 10.0,
+      "pogo_bottom_out_h_mm": 7.6,
+      "pogo_work_h_mm": 8.5
+    }
+  ],
+  "signoff_items": [
+    {
+      "id": "C2-S3-01",
+      "rule_id": "ELEC-01",
+      "title": "TPS552892 PG pulled up to local VCC_552892 (not 3V3)",
+      "status": "VERIFIED",
+      "citation": "TI TPS552892 Datasheet SLVSGP7 Abs Max p.6"
+    }
+  ]
+}

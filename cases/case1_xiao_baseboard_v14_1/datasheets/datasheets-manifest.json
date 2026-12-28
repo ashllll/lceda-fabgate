@@ -1,0 +1,160 @@
+{
+  "datasheets": [
+    {
+      "path": "CSD25402Q3A.pdf",
+      "mpns": [
+        "CSD25402Q3A",
+        "CSD25402Q3A"
+      ],
+      "supplier_parts": [
+        "C111356"
+      ],
+      "sha256": "8f2d35399f71d094b78af15ada16e1eee90a62f99fdda42a2f0c1cb5df29f987",
+      "bytes": 189
+    },
+    {
+      "path": "FS8205A.pdf",
+      "mpns": [
+        "FS8205A",
+        "FS8205A"
+      ],
+      "supplier_parts": [
+        "C2830320"
+      ],
+      "sha256": "72921045ef45b86036fabf4a6565dc4c54f3b8e525e55363c44c1b4f92256144",
+      "bytes": 186
+    },
+    {
+      "path": "SS34.pdf",
+      "mpns": [
+        "SS34",
+        "SS34"
+      ],
+      "supplier_parts": [
+        "C8678"
+      ],
+      "sha256": "b299ec6124ceec544758f59d2330ad9384a59bfa83082e3945462f7d2d502d21",
+      "bytes": 180
+    },
+    {
+      "path": "SGM62112-3_3YTD10G_TR.pdf",
+      "mpns": [
+        "SGM62112-3.3YTD10G/TR",
+        "SGM62112-3.3YTD10G/TR"
+      ],
+      "supplier_parts": [
+        "C5152032"
+      ],
+      "sha256": "62c80626a8b8ba1c58234e2e2fb04b90e7df37063fdb315e11047337e8cd747f",
+      "bytes": 200
+    },
+    {
+      "path": "MWSA0402S-2R2MT.pdf",
+      "mpns": [
+        "MWSA0402S-2R2MT",
+        "MWSA0402S-2R2MT"
+      ],
+      "supplier_parts": [
+        "C408335"
+      ],
+      "sha256": "8b91b7e19ac78314f4206f88653970ad9954e79e81327656b082e9b551dec3f2",
+      "bytes": 193
+    },
+    {
+      "path": "AO3400A.pdf",
+      "mpns": [
+        "AO3400A",
+        "AO3400A"
+      ],
+      "supplier_parts": [
+        "C20917"
+      ],
+      "sha256": "0b4624813413f41a6083a530ba44ff8b63c40c7539f36842015108ed6f390488",
+      "bytes": 184
+    },
+    {
+      "path": "ESD4V5D3BA.pdf",
+      "mpns": [
+        "ESD4V5D3BA",
+        "ESD4V5D3BA"
+      ],
+      "supplier_parts": [
+        "C20600734"
+      ],
+      "sha256": "bab9eec2de5146f394efba2d21cca303594453ac666725eb38b389d6cc6738aa",
+      "bytes": 190
+    },
+    {
+      "path": "SMD1206P200TF.pdf",
+      "mpns": [
+        "SMD1206P200TF",
+        "SMD1206P200TF"
+      ],
+      "supplier_parts": [
+        "C20988"
+      ],
+      "sha256": "d1c6209a1b0084f98a31febce77e0370891fdd226e4fee065b101703a6850c71",
+      "bytes": 190
+    },
+    {
+      "path": "S-8261ABRMD-G3RT2U.pdf",
+      "mpns": [
+        "S-8261ABRMD-G3RT2U",
+        "S-8261ABRMD-G3RT2U"
+      ],
+      "supplier_parts": [
+        "C7355386"
+      ],
+      "sha256": "2e85d20fea2b08808b46de99ce9c2eaf3a8222c4e97b384aa585b49b77c25658",
+      "bytes": 197
+    },
+    {
+      "path": "TMP102AIDRLR.pdf",
+      "mpns": [
+        "TMP102AIDRLR",
+        "TMP102AIDRLR"
+      ],
+      "supplier_parts": [
+        "C99269"
+      ],
+      "sha256": "b768db938faf51e1cc5c518aa1d0c261611579bd80c718d96606fa432cda224f",
+      "bytes": 189
+    },
+    {
+      "path": "MAX17260SETD_.pdf",
+      "mpns": [
+        "MAX17260SETD+",
+        "MAX17260SETD+"
+      ],
+      "supplier_parts": [
+        "C350946"
+      ],
+      "sha256": "ec51883023d93e8a71d9f70116bb7b33a065f192f17dc8c1eea9c8a3c8d86537",
+      "bytes": 191
+    },
+    {
+      "path": "TPD2E2U06QDBZRQ1.pdf",
+      "mpns": [
+        "TPD2E2U06QDBZRQ1",
+        "TPD2E2U06QDBZRQ1"
+      ],
+      "supplier_parts": [
+        "C488151"
+      ],
+      "sha256": "27319e3c0ea6927d35776fbd8265da1122ac5c66b0b5f974368a895602cfe094",
+      "bytes": 194
+    },
+    {
+      "path": "NTCG163JF103FT1S.pdf",
+      "mpns": [
+        "NTCG163JF103FT1S",
+        "NTCG163JF103FT1S"
+      ],
+      "supplier_parts": [
+        "C406719"
+      ],
+      "sha256": "4ba5cbb891a80ce794c1f14320fba5bd76b032dcec93daf8e4b25b58d28fea8c",
+      "bytes": 194
+    }
+  ]
+}

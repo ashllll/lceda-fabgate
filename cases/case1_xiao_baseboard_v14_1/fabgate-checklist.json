@@ -1,0 +1,21 @@
+{
+  "pre_fab": [
+    {
+      "id": "C1-PF-01",
+      "title": "Q1+Q3 bidirectional RPP & S-8261A 1S LiPo protection verified",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C1-PF-02",
+      "title": "10x spring pogo pins 0.000 mm2 paste & H5.7 Z-axis stackup closed",
+      "status": "VERIFIED"
+    }
+  ],
+  "post_fab": [
+    {
+      "id": "C1-BF-01",
+      "title": "Verify SGM62112 boost efficiency & ripple at 800 mA bench load",
+      "status": "PENDING"
+    }
+  ]
+}

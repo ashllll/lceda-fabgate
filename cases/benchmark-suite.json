@@ -1,0 +1,39 @@
+{
+  "suite_name": "LCEDA-FabGate Official 3-Case Multi-Vendor Compatibility Suite",
+  "cases": [
+    {
+      "case_id": "case1_baseboard_v14_1",
+      "title": "Case 1: 4-Layer XIAO Universal Baseboard v14.1 Clean Baseline (Offline Unverified Cold-Reopen)",
+      "project_path": "cases/case1_xiao_baseboard_v14_1/project",
+      "expected_release_verdict": "OFFLINE_CLEAN_UNVERIFIED",
+      "datasheets_dir": "cases/case1_xiao_baseboard_v14_1/datasheets",
+      "checklist_path": "cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json",
+      "stage3_config_path": "cases/case1_xiao_baseboard_v14_1/stage3-signoff.json",
+      "gerber_dir": "cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip",
+      "cpl_path": "cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv",
+      "deviations_path": "cases/case1_xiao_baseboard_v14_1/deviations.json"
+    },
+    {
+      "case_id": "case2_pwm_fan_defects",
+      "title": "Case 2: 4-Layer HotRod PWM Fan Controller Historical Defects Detection",
+      "project_path": "cases/case2_pwm_fan_v5_autofix/project",
+      "expected_release_verdict": "RELEASE_BLOCKED",
+      "datasheets_dir": "cases/case2_pwm_fan_v5_autofix/datasheets",
+      "checklist_path": "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
+      "stage3_config_path": "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
+      "cpl_path": "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv"
+    },
+    {
+      "case_id": "case3_anomaly_injection",
+      "title": "Case 3: Anomaly & Non-Whitelist Defect Blocking (Fake PDF + Z-Axis Open Circuit)",
+      "project_path": "cases/case3_defect_injection/project",
+      "expected_release_verdict": "RELEASE_BLOCKED",
+      "datasheets_dir": "cases/case3_defect_injection/datasheets",
+      "checklist_path": "cases/case3_defect_injection/fabgate-checklist.json",
+      "stage3_config_path": "cases/case3_defect_injection/stage3-signoff.json",
+      "gerber_dir": "cases/case3_defect_injection/gerber",
+      "cpl_path": "cases/case3_defect_injection/cpl_raw.csv",
+      "deviations_path": "cases/case3_defect_injection/deviations.json"
+    }
+  ]
+}

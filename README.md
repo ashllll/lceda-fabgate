@@ -2,100 +2,130 @@
 
 > #嘉立创EDA AI生态热身赛
 
-面向嘉立创 EDA 专业版（EasyEDA Pro / `lceda-pro`）的**投板前零信任审校、独立副本原地修复与量产放行 Agent Workflow**。  
-专攻硬件开发与 AI 辅助画板中 **“0 ERC / 0 DRC 依然打废板、贴坏板”** 的高发工程盲区，把从两块真实四层量产级板卡踩坑沉淀出的确定性规则、反例库与官方 CLI 冷重开闭环，编译为跨模型、跨平台可复现的质量门禁体系。
+面向嘉立创 EDA 专业版（EasyEDA Pro / `lceda-pro`）的**投板前零信任审校、子文档级独立副本自动修复、多厂商 LLM 混合深审与量产放行 Agent Workflow**。  
+专攻硬件开发与 AI 辅助画板中 **“0 ERC / 0 DRC 依然打废板、贴坏板”** 的高发工程盲区，把从两块真实四层量产级板卡（折叠超 `21.8 万` 条真实 WAL 墓碑）踩坑沉淀出的确定性几何/网表引擎、反例库、14 家大模型统一适配器与官方 `lceda-pro --headless` 冷重开闭环，编译为跨模型、跨平台可复现的投板质量门禁体系。
 
 ---
 
-## 核心定位与差异化
+## 核心定位与六道门禁（Zero-Trust Pre-Fab Gate）
 
 现有开源硬件 Skill 多聚焦“辅助画图 / 自动连线”，默认信任模型记忆与“0 DRC = 可打样”。  
-**LCEDA-FabGate** 定位为任意画板流程下游的**零信任量产放行关口（Pre-Fab Gate）**：
+**LCEDA-FabGate** 定位为任意人工或 AI 画板流程下游的**零信任量产放行关口**，严格执行**三态裁决**（`RELEASE_ALLOWED` / `OFFLINE_CLEAN_UNVERIFIED` / `RELEASE_BLOCKED`）：
 
-1. **权威源与手册门禁（Gate 1）**：强制以当前 `.eprj3` / EDA 工程内器件元数据为权威源，结合 `%PDF-` 魔数与 SHA-256 校验原厂数据手册（拦截官网 WAF 假 PDF），区分投板前冻结项（`pre_fab`）与首板实测项（`post_fab`）。
-2. **WAL 墓碑折叠解析与原理图体检（Gate 2）**：原生解析 `.eprj3` / `.epro2` / `.esch2` / `.epcb2` 追加式事务日志并折叠 `HEADER||null|` 墓碑，拦截 `$2N*` 未命名网络、跨页同料号隐藏 `Value` 拆行、7 类图元叠字与官方 `format validate` 结构缺陷。
-3. **电气与机械反例深审（Gate 3）**：覆盖跨电源域开漏脚倒灌、降压输出向 PC USB-C 倒灌、外置口 ESD 未插电钳死板载 USB、核心板背面测试点与 SoC 裸片映射错位、排母+短公针+弹簧顶针 Z 轴机械叠高闭环、USB-C 插拔净空走廊。
-4. **CAM 级严格 DFM 扫描与 4.1.140 引擎排雷（Gate 4）**：解析 RS-274X Gerber 与 Excellon 钻孔，拦截通孔/顶针误开钢网、HotRod QFN 细长功率条及大 EP 焊盘未分段开窗、非塞孔过孔落入阻焊窗、底层丝印反字、物理叠层非对称、`trackConnectMode` 功率十字孤槽、零尺寸僵尸安装孔与隔热铣槽净距不足。
-5. **独立副本原地修复 + 官方 CLI 冷重开复核（Gate 5）**：对高确定性缺陷（关闭顶针/DNP `-3937.008 mil` 钢网、同料号 `Value` 归一、丝印修正、自动剔除低耐温 THT 与 DNP 产出 `CPL_SMT_ONLY`）在独立副本原地修复，再经 `lceda-pro --headless` 冷重开执行原生严格 ERC/DRC 与修复前后量化对照报告。
-6. **跨模型同套样例盲审（Gate 6）**：使用同一代码版本与同一组 3 个测试案例在多家主流大模型上执行交叉核验并输出可复现评测档案。
+1. **Gate 1 — 权威源与流式手册门禁（`datasheet_gate`）**：以当前 `.eprj3` / EDA 工程回读为唯一权威源；流式校验本地手册 `%PDF-` 魔数（拦截 403 WAF 伪装 HTML 假 `.pdf`）与 `datasheets-manifest.json` SHA-256 漂移（`DOC-04`），采用词边界与芯片家族前缀匹配，严格拆分阻断级 `pre_fab` 冻结项与 `post_fab` 首板实测项。
+2. **Gate 2 — 4.1.140 多 `DOCHEAD` WAL 折叠与原理图体检（`wal_parser` + `sch_gate`）**：原生隔离内嵌 `SYMBOL`/`FOOTPRINT`/`DEVICE` 库子文档与主 `SCH_PAGE`/`PCB`，折叠 `HEADER|||` 空墓碑与 `={...}` 属性模板，拦截 `$1N*..$4N*` 未命名网络、跨页同料号 `Value` 拆行（`SCH-LB-11`）、`SCH ↔ PCB` 位号失步（`SCH-SYNC-01`）、`5-unit` 网格偏移及官方 `lceda-pro format validate` 结构错误。
+3. **Gate 3 — 电气/机械确定性机检 + 14 厂商统一 LLM 深审（`elec_mech_gate` + `llm_reviewer`）**：确定性执行排母+短公针+弹簧顶针 **Z 轴双向容差闭环**（`MECH-01`，同时防压死与防悬空）、有轨 ESD（`USBLC6`）未插电钳死板载 USB 检测（`ELEC-03`）、5V Buck 向电脑 USB 倒灌检测（`ELEC-02`）、`PG/FAULT` 跨域上拉核查（`ELEC-01`）、`AGND` 单点星形汇地核查（`ELEC-08`）；并内置纯标准库 4 协议适配器支持 **14 家全球模型厂商**混合深审。
+4. **Gate 4A — 双向 `.GTP` CAM 严格 DFM 与 4.1.140 引擎排雷（`cam_dfm_gate`）**：原生解析 Gerber `.zip`/目录（支持 `%AMRoundRect`、`G36/G37` 填充区、`FSLAX45Y45`、Excellon `G85` 槽孔与 `Via/PTH/NPTH` 角色分流），强制执行**双向 `.GTP` 钢网门禁**（100% 实贴 SMD `>0` 防零孔径 SMD 陷阱误抹锡膏 + 100% THT/DNP `==0` 防顶针灌锡与 `layerId=7` `FILL` 泄漏）、HotRod/大 EP 分窗（`CAM-03`）、4.1.140 `copperRegion` `NON_CONNECT` 十字孤槽与 `POUR.order` 吞铜（`CAM-04`）、过孔入阻焊（`CAM-05`）、底层反字（`CAM-06`）、`padType="NONE"` 僵尸焊盘与 M3 `NPTH` 退铜（`CAM-07`）、对称叠层与 `.GKO ≥ 1.00 mm` 隔热槽（`CAM-08`）。
+5. **Gate 4B — UTF-16LE / XLSX 纯贴片 `CPL_SMT_ONLY` 净化与 BOM 对账（`smt_filter`）**：零外部依赖解析嘉立创 EDA 原生 **UTF-16LE + TAB** `.csv` 与 `.xlsx`，结合原生 `SMD=No` 列、`200 °C` 矮排母黑名单与 PCB 真实孔径（`width > 0`）剔除插件与 DNP，强制校验 `len(CPL_SMT_ONLY) == BOM 实贴 SMD 数`（`SMT-03`）。
+6. **Gate 5 — `DOCHEAD` 作用域独立副本自动修复 + Fail-Closed 冷重开复核 + 2D/3D 预览（`safe_autofix` + `cli_runner`）**：绝不修改用户原工程；在独立 `<out>/copy/` 中按子文档作用域修复白名单缺陷（当 DNP 与实贴件共用封装时**自动克隆独立无钢网 `FOOTPRINT` UUID**，100% 保留实贴兄弟件锡膏），随后无头重导出 Gerber/CPL、逐页跑原生 `sch_Drc` + `rebuildAllCopperRegions` + `ratlineTotal==0` + `pcb_Drc.checkDetailed`，并在独立无头会话导出 2D 成品预览与 3D 多视角渲染图。
 
 ---
 
-## 快速开始（完整端到端骨架）
+## 快速安装与环境自检（Windows / macOS / Linux）
 
 ### 环境要求
-- Python `>= 3.10`（核心引擎零必选第三方依赖；可选 `shapely` 启用扩展几何能力）
-- 嘉立创 EDA 专业版桌面端 `v4.1.70+`（推荐 `v4.1.140+`，支持 `lceda-pro` / `easyeda-pro` 跨平台自动探测；离线模式亦可直接跑通 WAL / 手册 / 原理图 / CAM / SMT / 副本修复全链路）
+- Python `>= 3.10`（**核心引擎零必选第三方依赖**，仅用 Python 标准库即可运行全部解析、CAM、UTF-16LE/XLSX、自动修复与 14 厂商 LLM 评测）
+- 嘉立创 EDA 专业版桌面端 `v4.1.70+`（推荐 `v4.1.140+`，跨平台自动探测 `lceda-pro` / `easyeda-pro`；无桌面端时自动进入离线审计模式并诚实标记 `OFFLINE_CLEAN_UNVERIFIED`）
 
-### 安装与一键自检（Windows PowerShell）
+### 安装步骤（Windows PowerShell 示例）
 
 ```powershell
-# 1. 进入仓库目录并可编辑安装
-cd H:\DSH-Projects\lceda-fabgate
+git clone https://github.com/ashllll/lceda-fabgate.git
+cd lceda-fabgate
 pip install -e .
 
-# 2. 跨平台自动探测本机嘉立创 EDA CLI（兼容 lceda-pro / easyeda-pro）与运行桥接
+# 1. 跨平台自动探测嘉立创 EDA CLI 与桥接状态
 python -m lceda_fabgate detect
 python -m lceda_fabgate doctor
 
-# 3. 零外部依赖一键跑通随仓 Case 3 全门禁只读审计（Markdown 多口径报告）
-python -m lceda_fabgate audit cases/case3_defect_injection/project `
-  --datasheets cases/case3_defect_injection/datasheets `
-  --checklist cases/case3_defect_injection/fabgate-checklist.json `
-  --gerber-dir cases/case3_defect_injection/gerber `
-  --cpl cases/case3_defect_injection/cpl_raw.csv `
-  --deviations cases/case3_defect_injection/deviations.json `
-  --markdown --no-probe
-
-# 4. 独立副本原地白名单修复 + 前后量化对照（原工程字节级不动）
-python -m lceda_fabgate autofix cases/case3_defect_injection/project `
-  --out .work/case3_demo `
-  --cpl cases/case3_defect_injection/cpl_raw.csv `
-  --no-probe
-
-# 5. 运行全套自动化单元测试
+# 2. 运行全套自动化测试套件
 pytest -v
 ```
 
 ---
 
-## 仓库结构
+## 随仓 3 个可运行测试案例（运行命令与预期结果）
+
+仓库 `cases/` 目录已完整附带 3 组可一键复现的测试案例（详见 [cases/README.md](cases/README.md)）：
+
+### Case 1：复杂对称四层扩展底板零信任全门禁放行（`XIAO 通用扩展底板 v14.1`）
+- **规模**：`64` 器件 / `30` 唯一 BOM 料号 / 双页 A4 / `177` 过孔 / `790` 铜走线 / 折叠 `95,844` 条真实 `|||` 墓碑 / `42` 行纯贴片 `CPL_SMT_ONLY`。
+- **运行命令**：
+  ```powershell
+  python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project `
+    --datasheets cases/case1_xiao_baseboard_v14_1/datasheets `
+    --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json `
+    --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json `
+    --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip `
+    --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv `
+    --deviations cases/case1_xiao_baseboard_v14_1/deviations.json `
+    --format-validate --cold-reopen --markdown
+  ```
+- **预期结果**：`G1`–`G5` 六大硬门禁全部 `PASS`（`0` 项 P0 阻断），输出 **`RELEASE_ALLOWED`**（若加 `--no-probe` 跳过冷重开则自动降级为 **`OFFLINE_CLEAN_UNVERIFIED`**），并如实披露 `2` 项观察项与 `1` 项 `OBS-RT-33` 锁定开尔文采样几何例外。
+
+| Case 1 — 2D 成品预览（`lceda-pro --headless` 导出） | Case 1 — 3D 渲染预览（10 顶针 + H5.7 矮排母 + USB-C 净空走廊） |
+|---|---|
+| ![Case 1 2D Top](docs/assets/previews/case1/pcb_2d_top.png) | ![Case 1 3D Iso](docs/assets/previews/case1/pcb_3d_iso.png) |
+
+### Case 2：大功率 HotRod 四开关升降压四层板历史缺陷检出 → 副本自动修复 → 冷重开闭环（`XIAO PWM 风扇控制器`）
+- **规模**：`133` 器件（`129` 实装 + `4` DNP）/ 四页 A4 / `360` 过孔 / `957` 铜走线 / `20` 块铺铜 / 折叠 `122,212` 条真实墓碑，含复现的 v4→v5 真实缺陷（共享 `R1206` 封装 DNP `R10` 漏钢网与 `layerId=7` `FILL`、4.1.140 `copperRegion` `NON_CONNECT` 孤槽、`POUR.order` 反转、底层反字、跨页同料号 `Value` 拆行、混入 `23` 颗 THT 的 UTF-16LE 原始 CPL）。
+- **运行命令**：
+  ```powershell
+  python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project `
+    --out .work/case2_fixed `
+    --datasheets cases/case2_pwm_fan_v5_autofix/datasheets `
+    --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json `
+    --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json `
+    --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv `
+    --allow-pcb-auto-nets --format-validate --cold-reopen --markdown
+  ```
+- **预期结果**：原工程目录 SHA-256 100% 不变；在 `.work/case2_fixed/copy/` 独立副本上自动修复铺铜规则/优先级/底层丝印/BOM `Value` 并生成 `106` 行 `CPL_SMT_ONLY.csv`，经无头重导 Gerber 与冷重开原生 ERC/DRC 二次复核后，P0 阻断从 **`27 → 0`**，达成 **`RELEASE_ALLOWED`**。
+
+| Case 2 修复后 — 2D 成品预览（HotRod 功率融合 + SHT40 1.0mm 双槽） | Case 2 修复后 — 3D 渲染预览 |
+|---|---|
+| ![Case 2 2D Top](docs/assets/previews/case2/pcb_2d_top.png) | ![Case 2 3D Iso](docs/assets/previews/case2/pcb_3d_iso.png) |
+
+### Case 3：异常条件变化与非白名单缺陷诚实阻断演示套件
+- **特征**：同时包含白名单缺陷与必须人工介入的严重异常（403 WAF 伪装 HTML 假 `SGM62112.pdf`、`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路 `MECH-01`、未决 `pre_fab` 项、`$2N101` 未命名网、`U2` 大散热盘未分段、叠层非对称）。
+- **运行命令**：
+  ```powershell
+  python -m lceda_fabgate autofix cases/case3_defect_injection/project `
+    --out .work/case3_demo `
+    --datasheets cases/case3_defect_injection/datasheets `
+    --checklist cases/case3_defect_injection/fabgate-checklist.json `
+    --stage3-config cases/case3_defect_injection/stage3-signoff.json `
+    --gerber-dir cases/case3_defect_injection/gerber `
+    --cpl cases/case3_defect_injection/cpl_raw.csv `
+    --deviations cases/case3_defect_injection/deviations.json `
+    --no-probe --markdown
+  ```
+- **预期结果**：副本自动修复 `9` 项白名单缺陷并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF、Z 轴悬空开路等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
+
+---
+
+## 多模型厂商接入与同版本兼容评测（支持 14+ 全球厂商）
+
+- **Agent 宿主接入**：将本仓库作为 Skill 挂载至 **Google Antigravity / Claude Code / Codex / Trae / DSH / QoderWork / WorkBuddy / 嘉立创专用 Agent**，宿主按 [SKILL.md](SKILL.md) 自动按需加载 `references/` 并调用 `lceda-fabgate` CLI。
+- **统一 API / 本地模型基准评测**：内置 4 协议零依赖适配器（`openai / anthropic / gemini / deepseek / moonshot / qwen / zhipu / minimax / doubao / xai / mistral / stepfun / yi / ollama`），锁定同一 Git Commit 与同一套 [cases/benchmark-suite.json](cases/benchmark-suite.json) 一键生成评测存证（详见 [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md)）：
+  ```powershell
+  python -m lceda_fabgate benchmark --vendor deepseek --model deepseek-chat --suite cases/benchmark-suite.json
+  python -m lceda_fabgate benchmark --vendor ollama --model qwen2.5:14b --suite cases/benchmark-suite.json
+  ```
+
+---
+
+## 仓库目录与立项目标验收表
+
+完整逐项核验表见 [docs/acceptance-matrix.md](docs/acceptance-matrix.md)，架构设计见 [docs/architecture.md](docs/architecture.md)，双板踩坑映射见 [docs/lessons-from-two-boards.md](docs/lessons-from-two-boards.md)。
 
 | 路径 | 职责 |
 |---|---|
-| [SKILL.md](SKILL.md) | 标准化 Agent Skill 主入口（支持 Antigravity / Claude Code / Codex / Trae 等宿主） |
-| [docs/architecture.md](docs/architecture.md) | 整体系统架构、7 层门禁数据流、三通道 EDA 接入与迭代路线图 |
-| [docs/acceptance-matrix.md](docs/acceptance-matrix.md) | 对照立项目标的逐项验收表（供 AI 评审与人工复核逐条核验） |
-| [docs/lessons-from-two-boards.md](docs/lessons-from-two-boards.md) | 两块真实 4 层量产板实测踩坑与规则映射总表 |
-| [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md) | 同一版本 + 同套 3 案例的多模型厂商兼容评测矩阵 |
-| [references/](references/) | 按需加载的电气、CAM/DFM、机械与 SMT 反例规范库 |
-| [src/lceda_fabgate/](src/lceda_fabgate/) | 确定性解析、体检、原地修复与 CLI 编排核心代码 |
-| [cases/](cases/) | 3 组可运行测试案例说明、命令与预期输出 |
-| [tests/](tests/) | 自动化回归测试套件 |
-
----
-
-## 3 个可运行测试案例规划
-
-详见 [cases/README.md](cases/README.md)：
-1. **Case 1（复杂四层基线放行）**：`XIAO ESP32-S3 通用扩展底板 v14.1`（64 器件 / 30 唯一料号 / 双页 A4 / 对称四层 `JLC04161H-7628` / 24 份 `%PDF-` 手册），验证零信任全门禁通过与 42 行纯贴片 `CPL_SMT_ONLY` 产出。
-2. **Case 2（大功率升降压四层板 + 历史缺陷对照闭环）**：`XIAO ESP32-S3 5V/9V/12V 宽压 PWM 风扇控制器`（133 器件 / 4 DNP / 四页 A4 / `TPS552892` HotRod + `TPS54202` + 10 顶针 + `SHT40` 隔热槽），对比修复前历史缺陷快照与修复后量产定版，验证检出 → 副本原地修复 → 冷重开 DRC/DFM 二次复核与量化对照。
-3. **Case 3（轻量泛化与异常处理演示板）**：最小可公开双层 `.eprj3` 缺陷注入工程（随仓附带，评委零外部依赖一键跑通），覆盖假 PDF 拦截、BOM 拆行、顶针误开钢网、底层反字丝印及异常降级恢复。
-
----
-
-## 目标验收表（实时追踪）
-
-完整核验细则见 [docs/acceptance-matrix.md](docs/acceptance-matrix.md)：
-
-| 编号 | 立项目标 | 当前状态 | 验证方式 |
-|---|---|---|---|
-| `G1` | 跨平台 `lceda-pro` / `easyeda-pro` 探测、桥接与无头冷重开闭环 | ✅ 探测/桥接/`EdaCliRunner` 封装已落地 | `python -m lceda_fabgate detect/doctor` + `pytest` |
-| `G2` | `.eprj3`/`.epro2` WAL 墓碑折叠解析与 `format validate` 联动 | ✅ `wal_parser` 已落地并通过单测 | `python -m lceda_fabgate inspect` + `tests/test_wal_and_docs.py` |
-| `G3` | 权威源 + `%PDF-` 魔数手册门禁 + `pre_fab/post_fab` 冻结 | ✅ `datasheet_gate` 已落地并通过假 PDF 注入测试 | `python -m lceda_fabgate check-docs` |
-| `G4` | CAM 严格 DFM（顶针/EP/HotRod/过孔阻焊/丝印/叠层）+ `CPL_SMT_ONLY` | ✅ `cam_dfm_gate` & `smt_filter` 已落地并通过测试 | `python -m lceda_fabgate check-cam` / `filter-cpl` |
-| `G5` | 独立副本原地自动修复 + 冷重开二次复核 + 量化对照报告 | ✅ `safe_autofix` + `pipeline` + `reporting` 已落地 | `python -m lceda_fabgate autofix` + `tests/test_autofix_and_pipeline.py` |
-| `G6` | 3 组可运行测试案例 + 6+ 模型厂商同套样例实测矩阵 + 演示视频 | 🚧 Case 3 已随仓跑通；Case 1/2 实板与多模型评测待推进 | [cases/README.md](cases/README.md) & [docs/multi-model-benchmark.md](docs/multi-model-benchmark.md) |
+| [SKILL.md](SKILL.md) | 标准化 Agent Skill 主入口（渐进式按需加载） |
+| [references/](references/) | 电气（`pitfalls-electrical.md`）、CAM/DFM（`pitfalls-cam-dfm.md`）、机械与 SMT（`pitfalls-mechanical-smt.md`）反例库 |
+| [src/lceda_fabgate/](src/lceda_fabgate/) | 零外部依赖核心引擎（13 个模块 + 12 个 CLI 子命令） |
+| [cases/](cases/) | 3 组随仓可运行测试案例与多模型统一评测套件 `benchmark-suite.json` |
+| [docs/](docs/) | 架构设计、立项目标逐项验收表、双板经验映射与多模型评测矩阵 |
+| [tests/](tests/) | 自动化单元测试与三案例端到端回归测试套件 |
 
 ---
 

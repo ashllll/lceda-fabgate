@@ -1,0 +1,220 @@
+{
+  "datasheets": [
+    {
+      "path": "045106_3MRL.pdf",
+      "mpns": [
+        "045106.3MRL",
+        "045106.3MRL"
+      ],
+      "supplier_parts": [
+        "C178982"
+      ],
+      "sha256": "8f4047a8aaff9081d0ca058d118035020d3358803eb2cfd9f6d7c8c1295ae6d3",
+      "bytes": 189
+    },
+    {
+      "path": "SMBJ15CA.pdf",
+      "mpns": [
+        "SMBJ15CA",
+        "SMBJ15CA"
+      ],
+      "supplier_parts": [
+        "C2898392"
+      ],
+      "sha256": "92470630973e58520cbd2786d4e96ea6acc50ef5bb848d87967b3ad26afe316d",
+      "bytes": 187
+    },
+    {
+      "path": "AO4409.pdf",
+      "mpns": [
+        "AO4409",
+        "AO4409"
+      ],
+      "supplier_parts": [
+        "C347462"
+      ],
+      "sha256": "8c076996509bb37ce7036c2fdc3b08fdfcba61545925912121b2872aee8e10ce",
+      "bytes": 184
+    },
+    {
+      "path": "BZT52C12.pdf",
+      "mpns": [
+        "BZT52C12",
+        "BZT52C12"
+      ],
+      "supplier_parts": [
+        "C216721"
+      ],
+      "sha256": "e7f0da9d1cb71c30b41dda0c455cb5e7620a3bf1e8134924088fd894cf2d0119",
+      "bytes": 186
+    },
+    {
+      "path": "TPS54202DDCR.pdf",
+      "mpns": [
+        "TPS54202DDCR",
+        "TPS54202DDCR"
+      ],
+      "supplier_parts": [
+        "C191884"
+      ],
+      "sha256": "0ab8fab9841ba4e7c86dd8cf6052ee9c5c3851819f2b5252e4c6c90007ca90b7",
+      "bytes": 190
+    },
+    {
+      "path": "VLS6045AF-150M.pdf",
+      "mpns": [
+        "VLS6045AF-150M",
+        "15uH"
+      ],
+      "supplier_parts": [
+        "C2043078"
+      ],
+      "sha256": "490836de033276c178924cf524d73d366e7898495e82e4cf162aa481a261b1d1",
+      "bytes": 193
+    },
+    {
+      "path": "SS24T3G.pdf",
+      "mpns": [
+        "SS24T3G",
+        "SS24T3G"
+      ],
+      "supplier_parts": [
+        "C85393"
+      ],
+      "sha256": "36d55459aa3634c208dbe7e3402ef6c5a1abad9e38490835b2ce713f0ec63f57",
+      "bytes": 184
+    },
+    {
+      "path": "TPS552892RYQR.pdf",
+      "mpns": [
+        "TPS552892RYQR",
+        "TPS552892RYQR"
+      ],
+      "supplier_parts": [
+        "C19272254"
+      ],
+      "sha256": "a37639ee788459dba4c07b5547064aef11c79b464392e672d5cafdf2f8a85300",
+      "bytes": 193
+    },
+    {
+      "path": "IHLP4040DZER4R7M01.pdf",
+      "mpns": [
+        "IHLP4040DZER4R7M01",
+        "4.7uH"
+      ],
+      "supplier_parts": [
+        "C845077"
+      ],
+      "sha256": "ebb9ad05921a474475e652e04326d3855b8121454a6db3814108485715b5dfc5",
+      "bytes": 196
+    },
+    {
+      "path": "B540C-13-F.pdf",
+      "mpns": [
+        "B540C-13-F",
+        "B540C-13-F"
+      ],
+      "supplier_parts": [
+        "C72264"
+      ],
+      "sha256": "ab48d6c7c6902a6370c81f60a08ce59a249b76d04c763f6a0f4400296fb8b3da",
+      "bytes": 187
+    },
+    {
+      "path": "MMBT3904_RANGE_100-300_.pdf",
+      "mpns": [
+        "MMBT3904(RANGE:100-300)",
+        "MMBT3904(RANGE:100-300)"
+      ],
+      "supplier_parts": [
+        "C20526"
+      ],
+      "sha256": "acf02d6e88317995b1175423f256da3eb170a5b00a13d8d43d0091d1fff72fe2",
+      "bytes": 200
+    },
+    {
+      "path": "BAT54AWF.pdf",
+      "mpns": [
+        "BAT54AWF",
+        "BAT54AWF"
+      ],
+      "supplier_parts": [
+        "C549273"
+      ],
+      "sha256": "7c77a5ebfb16b2da52335cd3217a9df0492d32a9ade82de875177a174ae6aa9a",
+      "bytes": 186
+    },
+    {
+      "path": "AO3400A.pdf",
+      "mpns": [
+        "AO3400A",
+        "AO3400A"
+      ],
+      "supplier_parts": [
+        "C20917"
+      ],
+      "sha256": "0b4624813413f41a6083a530ba44ff8b63c40c7539f36842015108ed6f390488",
+      "bytes": 184
+    },
+    {
+      "path": "BAT54WSQ-7-F.pdf",
+      "mpns": [
+        "BAT54WSQ-7-F",
+        "BAT54WSQ-7-F"
+      ],
+      "supplier_parts": [
+        "C171824"
+      ],
+      "sha256": "8da0c65665f9b0bba9272c392195cc35ff42659a9822a0ddfe475be0a5f1d120",
+      "bytes": 190
+    },
+    {
+      "path": "PEC11R-4220K-S0024.pdf",
+      "mpns": [
+        "PEC11R-4220K-S0024",
+        "PEC11R-4220K-S0024"
+      ],
+      "supplier_parts": [
+        "C462143"
+      ],
+      "sha256": "3d7bff4128170ebb817e6d736b3195b6c9dd3ed1ec8c62417a43f03909d89bdd",
+      "bytes": 196
+    },
+    {
+      "path": "SHT40-AD1B-R2.pdf",
+      "mpns": [
+        "SHT40-AD1B-R2",
+        "SHT40-AD1B-R2"
+      ],
+      "supplier_parts": [
+        "C2909890"
+      ],
+      "sha256": "5e9cca67511bd4e8e193da84406eaefc66789976e47c56be6eff23512d45810b",
+      "bytes": 192
+    },
+    {
+      "path": "BAT54C_215.pdf",
+      "mpns": [
+        "BAT54C,215",
+        "BAT54C,215"
+      ],
+      "supplier_parts": [
+        "C37704"
+      ],
+      "sha256": "1a0888fe8ef9de41a472379ec3a7fc3e17fd67d078afbbccc6b774a08e8ae7a8",
+      "bytes": 187
+    },
+    {
+      "path": "USBLC6-2SC6.pdf",
+      "mpns": [
+        "USBLC6-2SC6",
+        "USBLC6-2SC6"
+      ],
+      "supplier_parts": [
+        "C7519"
+      ],
+      "sha256": "ca72102c5bec13d6c9752ce6d7ee4bea2685153f65e7fc7546d20120c3672322",
+      "bytes": 187
+    }
+  ]
+}

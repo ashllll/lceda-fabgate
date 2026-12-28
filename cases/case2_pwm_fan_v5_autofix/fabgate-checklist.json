@@ -1,0 +1,21 @@
+{
+  "pre_fab": [
+    {
+      "id": "C2-PF-01",
+      "title": "TPS54202 Vout=4.57V + Schottky + 2.2k bleeder anti-backfeed verified",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C2-PF-02",
+      "title": "BAT54C dual-rail OR VBUS bias on USBLC6-2SC6 verified",
+      "status": "VERIFIED"
+    }
+  ],
+  "post_fab": [
+    {
+      "id": "C2-BF-01",
+      "title": "Measure TPS552892 HotRod thermal rise at 12V 4A sustained fan load",
+      "status": "PENDING"
+    }
+  ]
+}

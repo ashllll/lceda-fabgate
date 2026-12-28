@@ -1,0 +1,13 @@
+{
+  "z_axis_stacks": [
+    {
+      "name": "Faulty H8.5 Standard Header + 10mm Pogo (Floating Open Circuit)",
+      "female_header_h_mm": 8.5,
+      "female_header_tol_mm": 0.15,
+      "male_plastic_h_mm": 2.5,
+      "male_plastic_tol_mm": 0.15,
+      "pogo_free_h_mm": 10.0,
+      "pogo_bottom_out_h_mm": 7.6
+    }
+  ]
+}

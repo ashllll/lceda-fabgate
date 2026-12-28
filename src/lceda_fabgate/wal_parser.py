@@ -331,7 +331,9 @@ def compute_path_sha256(path: Path) -> str:
         (
             p
             for p in path.rglob("*")
-            if p.is_file() and ".git" not in p.parts and ".work" not in p.parts
+            if p.is_file()
+            and ".git" not in p.relative_to(path).parts
+            and ".work" not in p.relative_to(path).parts
         ),
         key=lambda p: str(p.relative_to(path)).replace("\\", "/"),
     )

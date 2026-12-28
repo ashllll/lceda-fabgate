@@ -1,40 +1,43 @@
 ---
 name: lceda-fabgate
 description: >-
-  Zero-trust pre-fab hardware review, independent-copy auto-fix, and manufacturing
-  release gate for EasyEDA Pro / JLCEDA Pro (.eprj3 / .epro2 / .esch2 / .epcb2).
-  Bridges the gap after 0 ERC / 0 DRC by validating datasheet magic bytes, folding
-  WAL tombstones, auditing electrical/mechanical pitfalls, running CAM-level strict
-  DFM and pure-SMT CPL filtering, applying deterministic fixes on an isolated copy,
-  and re-verifying via headless lceda-pro CLI cold-reopen ERC/DRC.
+  Zero-trust pre-fab hardware review, DOCHEAD-scoped isolated-copy auto-fix,
+  14-vendor hybrid Stage 3 LLM audit, and headless manufacturing release gate for
+  EasyEDA Pro / JLCEDA Pro (.eprj3 / .epro2 / .esch2 / .epcb2).
+  Bridges the gap after 0 ERC / 0 DRC by validating %PDF- magic bytes & manifest
+  SHA-256, folding multi-DOCHEAD `|||` WAL tombstones, running Z-axis stackup &
+  electrical backfeed/ESD checks, enforcing bidirectional RS-274X .GTP/Excellon
+  CAM DFM and UTF-16LE/XLSX pure-SMT CPL reconciliation, cloning shared DNP
+  footprints safely on an isolated copy, and re-verifying via fail-closed headless
+  lceda-pro CLI cold-reopen ERC/repour/ratlines/DRC + 2D/3D previews.
   Triggers on: 投板前审校, 零信任审板, 量产放行, FabGate, CAM DFM, 纯贴片CPL,
   pre-fab gate, SMT 放行检查.
 ---
 
 # LCEDA-FabGate — 零信任投板审校与量产放行 Skill
 
-> 核心原则：**0 ERC / 0 DRC ≠ 可安全打样与贴片。** 任何放行结论必须附带确定性脚本输出、冷重开原生检查证据及明确未验边界；严禁凭记忆估算电气参数，严禁修改用户原始主工程。
+> 核心原则：**0 ERC / 0 DRC ≠ 可安全打样与贴片。** 任何 `RELEASE_ALLOWED` 结论必须同时满足全部硬门禁 `PASS`、`0` 项 P0 阻断且 `unverified_boundaries` 为空（离线/缺输入自动降级为 `OFFLINE_CLEAN_UNVERIFIED`）；严禁凭记忆估算电气参数，严禁修改用户原始主工程。
 
 ## 0. 强制纪律与按需路由
 
-1. **只读优先、副本修复**：所有审计默认只读；任何原地自动修复必须先克隆至独立临时副本，执行修复后再经 `lceda-pro --headless` 冷重开复验，严禁覆盖原工程。
-2. **口径分列、禁止伪清零**：官方原生 ERC/DRC、CAM 几何门禁、自研确定性机检与启发式观察项必须分开报告；物理/结构锁定导致无法消除的残余项写入 `deviations`。
-3. **跨平台无头驱动**：先运行 `python -m lceda_fabgate detect` 确认本机 `lceda-pro` / `easyeda-pro` 路径与版本，运行时按 `easyeda-cli` 协议查 `--help` 与 `doc --search`，始终无头后台运行并在结束时 `session close --destroy`。
+1. **只读优先、副本作用域修复**：所有审计默认只读；任何自动修复必须先克隆至独立 `<out>/copy/`，严格在所属 `DOCHEAD` 子文档作用域内写入单调 `ticket` + Unix `LF`（共享封装 DNP 须克隆独立无钢网 `FOOTPRINT` UUID，绝不误抹实贴兄弟件锡膏），再经 `lceda-pro --headless` 冷重开重导 Gerber 与严格 ERC/DRC 复验。
+2. **三态零信任裁决、禁止伪清零**：严格区分 `RELEASE_ALLOWED` / `OFFLINE_CLEAN_UNVERIFIED` / `RELEASE_BLOCKED`；硬门禁、启发式观察项与锁定几何 `deviations` 分列报告。
+3. **跨平台无头驱动与 WebGPU 隔离**：先运行 `python -m lceda_fabgate detect` 与 `doctor` 确认客户端状态；制造包（Gerber/BOM/CPL）与 DRC 必须在重负载 WebGPU 3D 预览**之前**于独立无头会话执行，并在 `finally` 中 `session close --destroy`。
 4. **按需加载专项反例库（省 Token、零遗漏）**：
 
 | 触发场景 | 必读模块 | 涵盖要点 |
 |---|---|---|
-| 电源防倒灌、ESD 钳位、开漏上拉、降额核对、核心板引脚映射 | `references/pitfalls-electrical.md` | `PG/FAULT` 跨域倒灌、Buck→USB 倒灌、未插电 ESD 钳死 USB、背面测试点映射错位、PTC/MOS 温升与偏置降额 |
-| Gerber/Drill 钢网、阻焊、丝印、叠层、4.1.140 引擎深坑 | `references/pitfalls-cam-dfm.md` | WAL 墓碑折叠、`-3937.008 mil` 关钢网、HotRod/EP 分段开窗、`trackConnectMode` 孤槽、僵尸安装孔、隔热槽净距 |
-| 排母+顶针 Z 轴叠高、3D 插拔走廊、BOM 拆行、纯贴片 SMT | `references/pitfalls-mechanical-smt.md` | 顶针自由/工作/极限压缩行程闭环、USB-C 胶壳走廊、`SCH-LB-11` 隐藏 Value 拆行、低耐温 THT/DNP 剔除产出 `CPL_SMT_ONLY` |
+| 电源防倒灌、有轨 ESD 钳位、冷插米勒误导通、降额核对、背面映射 | `references/pitfalls-electrical.md` | `PG/FAULT` 跨域倒灌、Buck→USB `<4.75V` 边界、`USBLC6` `BAT54C` OR 偏置、外置 5P `EN/ID` 死锁、`AO4409` 冷插与 `BAT54A` 钳位、双向 RPP、`AGND` 单点汇地与差分去地舌 |
+| Gerber/Drill 双向钢网、阻焊、丝印、叠层、4.1.140 引擎深坑 | `references/pitfalls-cam-dfm.md` | `HEADER\|\|\|` 空墓碑与多 `DOCHEAD` 隔离、`hole.width>0` 零孔径 SMD 陷阱、双向 `.GTP`（实贴 `>0.02 mm²` & THT/DNP `==0`）、`layerId=7` `FILL`、`RULE copperRegion` `NON_CONNECT` 孤槽与 `POUR.order`、`.GKO ≥1.00 mm` 槽与 `NPTH` 退铜、`RULE` `"unit":"mm"` 实存 `mil` |
+| 排母+顶针 Z 轴双向容差、库器件暗坑、UTF-16LE 纯贴片 SMT | `references/pitfalls-mechanical-smt.md` | `Z_gap` 压死/悬空双向容差闭环、顶针孔环 `≥0.25 mm`、USB-C 3D 插拔走廊、立创库同外观载流/引脚序陷阱、`={...}` 模板展开 `SCH-LB-11`、UTF-16LE+TAB/XLSX 原生 `SMD` 列分流与 `BOM == CPL_SMT_ONLY` 对账 |
 
 ## 1. 六阶段零信任放行流水线（Stage 0 → Stage 5）
 
-| 阶段 | 核心动作 | 阻断条件（任一 FAIL 禁止放行） |
+| 阶段 | 核心动作（对应 CLI 子命令） | 阻断 / 降级条件 |
 |---|---|---|
-| **Stage 0 环境与基线锁定** | `detect` + `doctor` 确认 `lceda-pro`/`easyeda-pro` 版本与运行模式；克隆独立审计副本并计算输入 SHA-256 | CLI 不可用且无离线降级说明、或目标工程路径不明确 |
-| **Stage 1 权威源与手册门禁** | 以 `.eprj3`/EDA 回读为权威元数据；校验本地手册 `%PDF-` 魔数与 SHA-256；拆分 `pre_fab` 冻结项与 `post_fab` 首板实测项 | 存在伪装 HTML 假 PDF、活跃 IC/关键器件缺手册、或 `pre_fab` 存在未决项 |
-| **Stage 2 工程 WAL 解析与原理图体检** | WAL 折叠 `.esch2`/`.epcb2` 剔除 `HEADER||null|`；跑 `lceda-pro format validate`、`$2N*` 未命名网络、跨页同料号 `Value` 一致性与 7 类图元叠撞 | 存在未命名自动网名、跨页同料号 BOM 拆行或严重图元遮挡 |
-| **Stage 3 电气与机械反例深审** | 按 `references/pitfalls-electrical.md` 与 `pitfalls-mechanical-smt.md` 核查跨电源域倒灌、USB/ESD 钳位、Z 轴顶针叠高与背面映射 | 存在任意 P0 级电气倒灌/死锁/机械干涉未闭环 |
-| **Stage 4 CAM 严格 DFM 与 SMT 净化** | 解析 Gerber/Excellon 检查通孔/顶针钢网、HotRod/EP 分窗、过孔入阻焊、底层反字、对称叠层；生成纯贴片 `CPL_SMT_ONLY` | 存在 `P0` CAM 违例或低耐温插件/DNP 残留在贴片坐标清单中 |
-| **Stage 5 副本原地修复、冷重开复核与多模型盲审** | 对白名单确定性缺陷执行副本修复 → `lceda-pro --headless` 冷重开覆铜 + 原生严格 ERC/DRC + 2D/3D 预览导出 → 异构模型交叉复核 → 输出量化前后对照报告 | 冷重开原生 ERC/DRC/飞线未归零，或报告缺实测原始输出 |
+| **Stage 0 环境与基线锁定** | `detect` + `doctor` 确认 `lceda-pro`/`easyeda-pro >=4.1.70` 与桥接状态；锁定输入工程 SHA-256 | CLI 不可用时禁止 `RELEASE_ALLOWED`（离线最高为 `OFFLINE_CLEAN_UNVERIFIED`） |
+| **Stage 1 权威源与手册门禁** | `check-docs`：流式校验 `%PDF-` 魔数 + `datasheets-manifest.json` SHA-256（`DOC-04`）+ 词边界/家族匹配 + `pre_fab/post_fab` 拆分 | 存在 403 HTML 假 PDF、关键器件缺手册或 `pre_fab` 未决 → `RELEASE_BLOCKED` |
+| **Stage 2 多 `DOCHEAD` WAL 与原理图门禁** | `inspect` / `check-sch`：折叠 `\|\|\|` 墓碑、跑 `format validate --lenient`、查 `$1N*..$4N*`、`SCH-LB-11` BOM 拆行、`SCH↔PCB` 位号同步、5-unit 网格与叠字 | 存在未允许自动网名、BOM 拆行、`SCH↔PCB` 失步或格式错误 → `RELEASE_BLOCKED` |
+| **Stage 3 电气/机械机检与多厂商 LLM 深审** | `check-elec-mech`：运行 Z 轴叠高双向公式（`MECH-01`）、网表/BOM 电气反例扫描（`ELEC-01/02/03/08`）、`stage3-signoff.json` 签核，可选 `--vendor` 调用 14 家厂商模型 | 存在任意 P0 级电气倒灌/ESD 钳死/Z 轴干涉或签核未闭环 → `RELEASE_BLOCKED` |
+| **Stage 4 双向 CAM 严格 DFM 与 SMT 净化** | `check-cam` / `filter-cpl`：解析 Gerber `.zip`/目录（`RoundRect`、`G36/G37`、Excellon `G85`/角色分流）执行双向 `.GTP`、过孔入阻焊、`.GKO` 槽宽、`NPTH` 净距及 4.1.140 规则检查；解析 UTF-16LE/XLSX CPL 输出 `CPL_SMT_ONLY` 并与 BOM 对账 | 存在任意 P0 CAM 违例、实贴 SMD 缺锡膏、THT/DNP 残留在 CPL 或 `BOM != CPL_SMT_ONLY` → `RELEASE_BLOCKED` |
+| **Stage 5 副本修复、冷重开复核与 2D/3D 交付** | `autofix` / `export-previews` / `benchmark`：独立副本 `DOCHEAD` 级白名单修复 → 无头重导 Gerber/CPL → 冷重开逐页 ERC + 重铺铜 + 飞线=0 + `checkDetailed=0` → 独立会话出 2D/3D 预览 → 输出前后量化对照报告 | 冷重开任一原生检查失败或未执行冷重开，严禁标记 `RELEASE_ALLOWED` |

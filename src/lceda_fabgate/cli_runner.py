@@ -82,12 +82,18 @@ class EdaCliRunner:
         val = env.get("value") or {}
         summary = val.get("summary") or {}
         nested_ok = bool(val.get("ok", False))
-        err_cnt = int(summary.get("errors", 0 if nested_ok else len(val.get("problems") or [])))
+        err_cnt = int(
+            summary.get(
+                "error",
+                summary.get("errors", 0 if nested_ok else len(val.get("problems") or [])),
+            )
+        )
+        warn_cnt = int(summary.get("warning", summary.get("warnings", 0)))
         return {
             "file": fwd_path,
             "ok": nested_ok and err_cnt == 0,
             "error_count": err_cnt,
-            "warning_count": int(summary.get("warnings", 0)),
+            "warning_count": warn_cnt,
             "summary": summary,
             "problems": val.get("problems") or [],
         }

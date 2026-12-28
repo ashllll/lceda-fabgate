@@ -1,0 +1,30 @@
+{
+  "z_axis_stacks": [
+    {
+      "name": "XIAO H5.7 Female Header + PA=4.0mm Male + 10mm Pogo",
+      "female_header_h_mm": 5.7,
+      "female_header_tol_mm": 0.15,
+      "male_plastic_h_mm": 2.5,
+      "male_plastic_tol_mm": 0.15,
+      "pogo_free_h_mm": 10.0,
+      "pogo_bottom_out_h_mm": 7.6,
+      "pogo_work_h_mm": 8.5
+    }
+  ],
+  "signoff_items": [
+    {
+      "id": "S3-01",
+      "rule_id": "ELEC-04",
+      "title": "XIAO ESP32-S3 underside 10-pad JTAG/USB coordinate & net map verified",
+      "status": "VERIFIED",
+      "citation": "Seeed XIAO ESP32-S3 Official Pinout PDF p.2"
+    },
+    {
+      "id": "S3-02",
+      "rule_id": "MECH-03",
+      "title": "26.8 mm unobstructed USB-C overmold plug corridor verified in 3D",
+      "status": "VERIFIED",
+      "citation": "Board A 3D Preview Corridor Audit"
+    }
+  ]
+}

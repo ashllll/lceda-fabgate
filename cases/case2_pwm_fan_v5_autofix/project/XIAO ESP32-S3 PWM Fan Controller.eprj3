@@ -1,0 +1,123 @@
+{
+  "name": "XIAO ESP32-S3 PWM Fan Controller",
+  "owner_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "creator_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "created_at": "2026-12-25 00:23:33",
+  "updated_at": "2026-12-25 00:23:33",
+  "modifier_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "content": "Seeed Studio XIAO ESP32-S3 5V/9V/12V 3A PWM Smart Fan Controller (per xiao_esp32_s3_pwm.md)",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "51ebd7c319fe2365",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "69c9c2c5b6c4e423": {
+        "uuid": "69c9c2c5b6c4e423",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "e780698b6e541844": {
+        "uuid": "e780698b6e541844",
+        "name": "Schematic1",
+        "board": "69c9c2c5b6c4e423",
+        "source": "",
+        "version": "1798379043402",
+        "updateTime": 1798379043402
+      }
+    },
+    "sheets": {
+      "51ebd7c319fe2365": {
+        "uuid": "51ebd7c319fe2365",
+        "title": "1_PWR_SYS",
+        "schematic_uuid": "e780698b6e541844",
+        "zIndex": 1,
+        "source": "",
+        "version": "1798370730919",
+        "updateTime": 1798370730919
+      },
+      "bb08b17a4884c4d2": {
+        "uuid": "bb08b17a4884c4d2",
+        "title": "2_PWR_FAN",
+        "schematic_uuid": "e780698b6e541844",
+        "zIndex": 2,
+        "source": "",
+        "version": "1798370947876",
+        "updateTime": 1798370947876
+      },
+      "0ae5128c7091fb61": {
+        "uuid": "0ae5128c7091fb61",
+        "title": "3_FAN_DRV",
+        "schematic_uuid": "e780698b6e541844",
+        "zIndex": 3,
+        "source": "",
+        "version": "1798370948596",
+        "updateTime": 1798370948596
+      },
+      "b89c83b9bf0ca90f": {
+        "uuid": "b89c83b9bf0ca90f",
+        "title": "4_MCU_IO",
+        "schematic_uuid": "e780698b6e541844",
+        "zIndex": 4,
+        "source": "",
+        "version": "1798379043402",
+        "updateTime": 1798379043402
+      }
+    },
+    "pcbs": {
+      "c018c098224abfe3": {
+        "uuid": "c018c098224abfe3",
+        "title": "PCB1",
+        "board": "69c9c2c5b6c4e423",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1798379942984",
+        "updateTime": 1798379942984
+      }
+    },
+    "panels": {
+      "e78ea3957623c115": {
+        "uuid": "e78ea3957623c115",
+        "title": "Panel1",
+        "zIndex": null
+      }
+    },
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "0819f05c4eef4c71ace90d822a990e87"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "51ebd7c319fe2365",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}

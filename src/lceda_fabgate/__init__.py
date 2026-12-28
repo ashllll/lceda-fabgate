@@ -1,6 +1,6 @@
 """LCEDA-FabGate: Zero-trust pre-fab review, safe copy auto-fix & manufacturing gate."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .benchmark import BenchmarkCaseSpec, aggregate_vendor_matrix, run_vendor_benchmark
 from .cam_dfm_gate import run_cam_dfm_gate

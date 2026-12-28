@@ -1,46 +1,60 @@
-# 可运行测试案例规划（3 组基线）
+# 随仓可运行测试案例（3 组真实基线，一键复现）
 
-为满足赛事「至少 3 个可运行测试案例」且确保评委可一键复现，仓库测试案例按**真实四层复杂板 + 真实缺陷修复前后对照 + 随仓轻量公开注入板**三层设计：
+为严格满足赛事「至少 3 个可运行的测试案例」及真实性核验要求，仓库随仓完整附带 **两块真实四层 4.1.140 `.eprj3` 硬件工程 + 1 组轻量异常分支注入套件**，任何评委 `git clone` 后均可直接复现全流程。
 
 ---
 
-## Case 1：复杂对称四层扩展底板放行基线（`XIAO Universal Baseboard v14.1`）
-- **载体特征**：64 器件 / 30 唯一 BOM 料号 / 双页 A4 原理图（`1_PWR` + `2_MCU`）/ `58.0 × 47.5 mm` 对称四层 `JLC04161H-7628` / 24 份 `%PDF-` 校验原厂手册 / 10 颗通孔弹簧顶针 + 22 颗后焊插件。
-- **验证目标**：
-  1. WAL 折叠解析统计精确匹配官方冷重开回读（64 器件 / 177 过孔 / 790 铜线）；
-  2. 24 份本地手册 100% 通过 `%PDF-` 魔数与 SHA-256 校验；
-  3. CAM 严格 DFM 全部为 0 违例，自动输出 42 行纯贴片 `CPL_SMT_ONLY`；
-  4. 冷重开官方严格 ERC = 0、DRC = 0、飞线 = 0，同时如实披露启发式观察项与 `deviations`。
-
-## Case 2：大功率四开关升降压四层板 + 历史缺陷修复闭环（`XIAO PWM Fan Controller v4 → v5`）
-- **载体特征**：133 器件（129 实装 + 4 DNP 吸收件）/ 四页 A4 原理图 / `96.0 × 54.0 mm` 对称四层 / 12V 5A 输入 + TI `TPS552892` HotRod QFN + `TPS54202` + `AO4409` 米勒软启 + 10 顶针 + `SHT40` 1.0mm 隔热槽。
-- **验证目标**：
-  1. 对照修复前快照与修复后定版，检出 HotRod 功率条开窗、DNP 钢网残留、4.1.140 `trackConnectMode` 孤槽、僵尸 `padType="NONE"` 安装孔、Z 轴顶针叠高与跨域倒灌/ESD 钳位反例；
-  2. 验证白名单项在独立副本中原地修复并经 `lceda-pro --headless` 冷重开二次复核通过，输出修复前后量化对照报告。
-
-## Case 3：随仓公开轻量缺陷注入套件（`cases/case3_defect_injection/`，已可一键复现）
-- **载体特征**：随 GitHub 仓库直接附带的精简 `.esch2`/`.epcb2` WAL 流 + RS-274X Gerber/Excellon + 刻意构造的故障包（含 WAL 墓碑、403 WAF 伪装 HTML 假 `.pdf`、未决 `pre_fab` 项、同料号隐藏 `Value` 拆行 `SCH-LB-11`、未命名 `$2N101` 网络、顶针/DNP 误开钢网、U2 大 EP 未分窗、4.1.140 `trackConnectMode` 孤槽与重复优先级、零尺寸 `padType="NONE"` 僵尸焊盘、底层反字丝印、非对称叠层、过孔入阻焊开窗，以及混入 `200 °C` 矮排母/顶针/DNP 的原始 CPL）。
-- **一键运行命令（Windows PowerShell）**：
+## Case 1：复杂对称四层扩展底板零信任全门禁放行（`cases/case1_xiao_baseboard_v14_1/`）
+- **真实工程载体**：`XIAO 通用扩展底板 v14.1`（折叠 `95,844` 条真实 `|||` 空墓碑 / `64` 器件 / `30` 唯一料号 / 双页 A4 / `177` 过孔 / `790` 铜走线 / `58.0 × 47.5 mm` 对称四层 `JLC04161H-7628` / `10` 颗通孔弹簧顶针 + `22` 颗后焊 THT / `42` 行纯贴片 `CPL_SMT_ONLY`）。
+- **运行命令（Windows PowerShell）**：
   ```powershell
-  # 1. 只读全门禁审计（输出 Markdown 多口径报告）
-  python -m lceda_fabgate audit cases/case3_defect_injection/project `
-    --datasheets cases/case3_defect_injection/datasheets `
-    --checklist cases/case3_defect_injection/fabgate-checklist.json `
-    --gerber-dir cases/case3_defect_injection/gerber `
-    --cpl cases/case3_defect_injection/cpl_raw.csv `
-    --deviations cases/case3_defect_injection/deviations.json `
-    --markdown --no-probe
+  python -m lceda_fabgate audit cases/case1_xiao_baseboard_v14_1/project `
+    --datasheets cases/case1_xiao_baseboard_v14_1/datasheets `
+    --checklist cases/case1_xiao_baseboard_v14_1/fabgate-checklist.json `
+    --stage3-config cases/case1_xiao_baseboard_v14_1/stage3-signoff.json `
+    --gerber-dir cases/case1_xiao_baseboard_v14_1/manufacturing/gerber.zip `
+    --cpl cases/case1_xiao_baseboard_v14_1/manufacturing/XIAO_UNIVERSAL_BASE_CPL_SMT_ONLY.csv `
+    --deviations cases/case1_xiao_baseboard_v14_1/deviations.json `
+    --format-validate --cold-reopen --markdown
+  ```
+- **预期结果**：
+  - `G1-DATASHEET`、`G2-SCHEMATIC`、`G3-ELEC-MECH`、`G4-CAM-DFM`、`G4-SMT-CPL`、`G5-COLD-REOPEN-DRC` 六大硬门禁全部 **`PASS`（`0` 项 P0 阻断）**；
+  - 最终裁决为 **`RELEASE_ALLOWED`**（离线跳过 `--cold-reopen` 时按零信任规则自动降级为 **`OFFLINE_CLEAN_UNVERIFIED`**，绝不虚假放行），同时透明披露 `2` 项观察项与 `1` 项 `OBS-RT-33` 物理例外。
 
-  # 2. 独立副本原地白名单修复 + 前后量化对照（原工程 SHA-256 零修改）
+---
+
+## Case 2：大功率 HotRod 四开关升降压四层板历史缺陷检出 → 副本自动修复 → 冷重开闭环（`cases/case2_pwm_fan_v5_autofix/`）
+- **真实工程载体**：`XIAO ESP32-S3 PWM 风扇控制器`（折叠 `122,212` 条真实墓碑 / `133` 器件含 `4` 颗 DNP / 四页 A4 / `360` 过孔 / `957` 铜走线 / `20` 块铺铜 / `TPS552892` HotRod + `TPS54202` + `10` 顶针 + `SHT40` `1.00 mm` 隔热槽）。工程内复现了 v4→v5 真实历史缺陷（共享 `R1206` 封装上的 DNP `R10` 漏钢网与 `layerId=7` `FILL`、4.1.140 `copperRegion` `NON_CONNECT` 功率孤槽、`POUR.order` 优先级反转、底层丝印 `mirror=true` 反字、跨页同料号 `C307331` `Value` 拆行、以及混入 `23` 颗 THT 的 UTF-16LE 原始 CPL）。
+- **运行命令（Windows PowerShell）**：
+  ```powershell
+  python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project `
+    --out .work/case2_fixed `
+    --datasheets cases/case2_pwm_fan_v5_autofix/datasheets `
+    --checklist cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json `
+    --stage3-config cases/case2_pwm_fan_v5_autofix/stage3-signoff.json `
+    --cpl cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv `
+    --allow-pcb-auto-nets --format-validate --cold-reopen --markdown
+  ```
+- **预期结果**：
+  - 修复前只读审计精准检出全部白名单缺陷并判定 **`RELEASE_BLOCKED`**；
+  - `autofix` 在 `.work/case2_fixed/copy/` 独立副本上克隆无钢网 DNP `R1206` 封装（100% 保留实贴 `R1206` 焊盘锡膏）、修复 `copperRegion` `"DIRECT"` 与 `POUR.order`、修正底层丝印镜像、归一 `Value` 并输出 `106` 行纯贴片 `CPL_SMT_ONLY.csv`（原工程目录 SHA-256 零变动）；
+  - 经 `lceda-pro 4.1.140 --headless` 重导出 Gerber + `format validate --lenient` + 冷重开逐页 ERC/重铺铜/飞线=0/`checkDetailed=0` 二次复核后，达成 **`RELEASE_ALLOWED`**。
+
+---
+
+## Case 3：异常分支与非白名单人工缺陷诚实阻断演示套件（`cases/case3_defect_injection/`）
+- **载体特征**：毫秒级回归与异常分支演示包，同时注入**可自动修复项**与**严禁自动篡改电路的人工/异常项**（403 WAF 伪装 HTML 假 `SGM62112.pdf`、`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路 `MECH-01`、未决 `pre_fab` 项、`$2N101` 未命名网络、`U2` 大散热盘未分段、叠层非对称）。
+- **运行命令（Windows PowerShell）**：
+  ```powershell
   python -m lceda_fabgate autofix cases/case3_defect_injection/project `
     --out .work/case3_demo `
     --datasheets cases/case3_defect_injection/datasheets `
     --checklist cases/case3_defect_injection/fabgate-checklist.json `
+    --stage3-config cases/case3_defect_injection/stage3-signoff.json `
     --gerber-dir cases/case3_defect_injection/gerber `
     --cpl cases/case3_defect_injection/cpl_raw.csv `
     --deviations cases/case3_defect_injection/deviations.json `
-    --no-probe
+    --no-probe --markdown
   ```
 - **预期结果**：
-  1. 审计阶段检出全部 18 项 P0 阻断缺陷（含 2 项 Gerber 几何违例）+ 2 项观察项 + 1 项 `deviations` 物理例外，阻断放行；
-  2. `autofix` 克隆至 `.work/case3_demo/copy/`，自动修复 9 项白名单确定性缺陷（含产出 5 行纯贴片 `CPL_SMT_ONLY.csv`），非白名单人工项（假 PDF、`$2N101`、EP 分窗、叠层对称等）诚实保留阻断，绝不伪造清零。
+  - 副本自动消除 `9` 项白名单确定性缺陷并产出 `5` 行 `CPL_SMT_ONLY.csv`，而假 PDF、Z 轴机械悬空、`$2N101`、EP 分窗与叠层非对称等人工决策项**诚实维持 `RELEASE_BLOCKED`**，完整验证“异常条件变化下的零信任阻断（绝不伪造清零）”。

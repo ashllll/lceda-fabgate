@@ -1,0 +1,14 @@
+# Keep EasyEDA Pro WAL streams and manifests strictly Unix LF across all OSes
+*.esch2 text eol=lf
+*.epcb2 text eol=lf
+*.epan2 text eol=lf
+*.eprj3 text eol=lf
+*.ecfg  text eol=lf
+*.drl   text eol=lf
+*.DRL   text eol=lf
+*.gtp   text eol=lf
+*.GTP   text eol=lf
+*.gts   text eol=lf
+*.GTS   text eol=lf
+*.gko   text eol=lf
+*.GKO   text eol=lf
