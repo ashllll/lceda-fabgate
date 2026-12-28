@@ -27,6 +27,8 @@ from .wal_parser import ComponentMeta, ProjectSnapshot, WalDocument, WalSubDocum
 
 AUTO_NET_RE = re.compile(r"^\$\d+N\d+$", re.IGNORECASE)
 PLACEHOLDER_MPNS = {"", "-", "--", "NA", "N/A", "NC", "DNP", "TBD", "NONE", "NULL"}
+PROBE_ONLY_PREFIXES = ("TP", "FID", "MH", "MARK")
+SPLIT_GROUND_NETS = {"GND", "PGND", "AGND"}
 
 
 @dataclass(frozen=True)
@@ -230,7 +232,152 @@ def _audit_5unit_grid(doc: WalDocument, comps: list[ComponentMeta]) -> list[Find
                         designator=c.designator or None,
                     )
                 )
+
+    for rec in doc.by_type("LINE"):
+        pl = rec.payload
+        if "startX" not in pl or "endX" not in pl or "startY" not in pl or "endY" not in pl:
+            continue
+        try:
+            sx, sy = float(pl["startX"]), float(pl["startY"])
+            ex, ey = float(pl["endX"]), float(pl["endY"])
+        except (TypeError, ValueError):
+            continue
+        if abs(sx - ex) > 1e-4 and abs(sy - ey) > 1e-4:
+            obs.append(
+                Finding(
+                    rule_id="SCH-WR-03",
+                    severity="P2",
+                    category="schematic_wiring",
+                    message=f"Non-orthogonal diagonal schematic wire segment ({sx}, {sy}) -> ({ex}, {ey}).",
+                    location=doc.source_file,
+                    evidence={"record_id": rec.record_id, "start": [sx, sy], "end": [ex, ey]},
+                )
+            )
+        if any(round(v % 5.0, 2) not in (0.0, 5.0) for v in (sx, sy, ex, ey)):
+            obs.append(
+                Finding(
+                    rule_id="SCH-GRID-WIRE-01",
+                    severity="P2",
+                    category="schematic_grid",
+                    message=(
+                        f"Wire segment {rec.record_id} has off-5-unit-grid vertex "
+                        f"({sx}, {sy}) -> ({ex}, {ey}) (causes NETOBJECTONGRID)."
+                    ),
+                    location=doc.source_file,
+                    evidence={"record_id": rec.record_id, "start": [sx, sy], "end": [ex, ey]},
+                )
+            )
     return obs
+
+
+def _audit_drafting_conventions(
+    doc: WalDocument,
+    net_objects: list[ComponentMeta],
+    sheet_frames: list[ComponentMeta],
+) -> list[Finding]:
+    """Check split-ground symbol domain (`SCH-NF-04`) and A4 title-block intrusion (`SCH-SH-03`)."""
+    obs: list[Finding] = []
+    symbols = doc.subdocs_by_type("SYMBOL")
+
+    # 1. Split-ground symbol domain binding: GND->Ground-GND, PGND->Ground-PGND, AGND->Ground-AGND
+    for nobj in net_objects:
+        if nobj.source_file != doc.source_file or not nobj.symbol_uuid:
+            continue
+        sdoc = symbols.get(nobj.symbol_uuid)
+        title = str((sdoc.meta().get("title") if sdoc else "") or "").strip()
+        if not title.startswith("Ground-"):
+            continue
+        expected_net = title.split("Ground-", 1)[1].strip().upper()
+        actual_net = (nobj.value or "").strip().upper()
+        if actual_net in SPLIT_GROUND_NETS and expected_net in SPLIT_GROUND_NETS and actual_net != expected_net:
+            obs.append(
+                Finding(
+                    rule_id="SCH-NF-04",
+                    severity="P1",
+                    category="schematic_ground_domain",
+                    message=(
+                        f"Split-ground symbol mismatch: net '{actual_net}' is attached to symbol "
+                        f"'{title}' (expected 'Ground-{actual_net}')."
+                    ),
+                    location=doc.source_file,
+                    net=actual_net,
+                    evidence={"record_id": nobj.record_id, "symbol_title": title, "net": actual_net},
+                )
+            )
+
+    # 2. A4 bottom-right title-block clearance (`SCH-SH-03`: X in [460, 1160], Y in [10, 190])
+    has_a4_frame = any(
+        f.source_file == doc.source_file and "A4" in (f.device_name or f.value or "").upper()
+        for f in sheet_frames
+    ) or any(
+        "A4" in str(s.meta().get("title") or "").upper()
+        for s in symbols.values()
+        if s.meta().get("docType") == 20
+    )
+    if has_a4_frame:
+        for rect in doc.by_type("RECT"):
+            pl = rect.payload
+            if "dotX1" in pl and "dotX2" in pl and "dotY1" in pl and "dotY2" in pl:
+                x1, x2 = sorted((float(pl["dotX1"]), float(pl["dotX2"])))
+                y1, y2 = sorted((float(pl["dotY1"]), float(pl["dotY2"])))
+            elif "x" in pl and "y" in pl and "width" in pl and "height" in pl:
+                rx, ry = float(pl["x"]), float(pl["y"])
+                rw, rh = float(pl["width"]), float(pl["height"])
+                x1, x2 = sorted((rx, rx + rw))
+                y1, y2 = sorted((ry, ry + rh))
+            else:
+                continue
+            if y1 < 190.0 and x2 > 460.0:
+                obs.append(
+                    Finding(
+                        rule_id="SCH-SH-03",
+                        severity="P2",
+                        category="schematic_layout",
+                        message=(
+                            f"Partition box [{x1:.0f}, {x2:.0f}] × [{y1:.0f}, {y2:.0f}] intrudes into "
+                            "A4 title-block keepout (Y < 190 and X_right > 460)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"record_id": rect.record_id, "bbox": [x1, y1, x2, y2]},
+                    )
+                )
+    return obs
+
+
+def _find_single_pin_named_nets(snapshot: ProjectSnapshot) -> list[Finding]:
+    """Detect `SCH-NET-SINGLE-01`: named electrical nets connected to only 1 component pad."""
+    if len(snapshot.pcb_documents()) != 1 or not snapshot.placed_pads:
+        return []
+    pads_by_net: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for pad in snapshot.placed_pads:
+        net = (pad.net_name or "").strip()
+        if not net or AUTO_NET_RE.match(net):
+            continue
+        des = (pad.designator or "").strip()
+        pads_by_net[net].append((des, pad.pad_num))
+
+    findings: list[Finding] = []
+    for net, endpoints in sorted(pads_by_net.items()):
+        unique_endpoints = sorted(set(endpoints))
+        if len(unique_endpoints) == 1:
+            des, pnum = unique_endpoints[0]
+            if des.upper().startswith(PROBE_ONLY_PREFIXES):
+                continue
+            findings.append(
+                Finding(
+                    rule_id="SCH-NET-SINGLE-01",
+                    severity="P0",
+                    category="schematic_net",
+                    message=(
+                        f"Single-pin dead-end named net '{net}' connects only to {des}.{pnum} "
+                        "(likely cross-sheet net label typo or broken wire)."
+                    ),
+                    designator=des or None,
+                    net=net,
+                    evidence={"endpoints": [f"{des}.{pnum}"]},
+                )
+            )
+    return findings
 
 
 def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
@@ -334,6 +481,7 @@ def run_schematic_gate(
         findings.extend(net_findings)
         observations.extend(_audit_collisions(doc))
         observations.extend(_audit_5unit_grid(doc, snapshot.sch_components))
+        observations.extend(_audit_drafting_conventions(doc, snapshot.sch_net_objects, snapshot.sch_sheet_frames))
 
     # Also check synthesized `$<sheet>N<num>` auto-nets present on the synced PCB!
     for net in sorted(snapshot.pcb_nets):
@@ -372,6 +520,22 @@ def run_schematic_gate(
 
     pin2pad_findings, undefined_ic_pins = _audit_symbol_to_footprint_pin2pad(snapshot)
     findings.extend(pin2pad_findings)
+    if undefined_ic_pins > 0:
+        observations.append(
+            Finding(
+                rule_id="SCH-ERC-MATRIX-01",
+                severity="INFO",
+                category="erc_coverage",
+                message=(
+                    f"{undefined_ic_pins} active IC symbol pin(s) have Pin Type = 'Undefined'; "
+                    "native ERC=0 does not prove pin-direction conflict safety without datasheet review."
+                ),
+                evidence={"undefined_ic_pin_count": undefined_ic_pins},
+            )
+        )
+
+    single_pin_findings = _find_single_pin_named_nets(snapshot)
+    findings.extend(single_pin_findings)
 
     # SCH <-> PCB component designator synchronization parity
     sync_diff_count = 0
