@@ -2,24 +2,19 @@
 
 Deep module supporting real EasyEDA Pro / JLCEDA Pro manufacturing exports out of the box
 with zero third-party dependencies:
-- Encodings: UTF-16LE / UTF-16BE (EasyEDA Pro default), UTF-8-SIG, UTF-8, GB18030
-- Delimiters: Auto-detected TAB (`\\t`) or comma (`,`)
-- Formats: `.csv` / `.tsv` AND `.xlsx` (via stdlib `zipfile` + `xml.etree.ElementTree`)
-- Authoritative classification order:
-  1. `addIntoBom == False` / `addIntoPcb == False` / `DNP` -> Exclude (`DNP`)
-  2. Native EasyEDA Pro CPL `SMD` column (`No` / `False` / `否`) -> Exclude (`THT`)
-  3. Explicit low-temp reflow blacklist (`H5.7`, `200C`, `200°C`, `PM2.54-1x7PZZ-H5.7`)
-  4. Authoritative EDA `ComponentMeta.mount_type == "THT"` (derived from real PCB holes)
-  5. Fallback footprint/prefix tokens only when neither `SMD` column nor PCB data exists
-     (never falsely excludes SMD `JP*` solder jumpers!)
-- Strict reconciliation (`SMT-03`): fails if purified output is empty, disagrees with
-  `expected_active_smd_count`, or mismatches optional `bom_path` active SMD set.
+- Encodings: UTF-16LE / UTF-16BE (with or without BOM), UTF-8-SIG, UTF-8, GB18030
+- Delimiters: Auto-detected TAB (`\\t`), semicolon (`;`), or comma (`,`)
+- Formats: `.csv` / `.tsv` AND `.xlsx` (Transitional & Strict OOXML via stdlib `zipfile` + `ET`)
+- Strict 1:1 designator-set reconciliation (`SMT-03`): fails on empty output, duplicate
+  designators, designator set mismatch against EDA active reflow SMD parts, or independent
+  BOM active SMD designator set mismatch (with `R1-R4` range expansion).
 """
 
 from __future__ import annotations
 
 import csv
 import io
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -55,7 +50,12 @@ FALLBACK_THT_FOOTPRINT_TOKENS = (
     "-TH_",
 )
 FALLBACK_THT_PREFIXES = ("PG", "JX", "MH")
-XLSX_NS = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+DNP_MARKER_RE = re.compile(
+    r"(?:^|[^A-Z0-9])(?:DNP|DNI|NO_POP|NOPOP|DO\s+NOT\s+POPULATE)(?:$|[^A-Z0-9])|不贴|空贴",
+    re.IGNORECASE,
+)
+XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+DES_RANGE_RE = re.compile(r"^([A-Za-z_]+)(\d+)\s*[-~]\s*([A-Za-z_]*)(\d+)$")
 
 
 @dataclass
@@ -87,50 +87,119 @@ def _col_letters(idx_zero_based: int) -> str:
 
 def _col_index_from_ref(cell_ref: str) -> int:
     letters = "".join(ch for ch in cell_ref if ch.isalpha()).upper()
+    if not letters:
+        return -1
     idx = 0
     for ch in letters:
         idx = idx * 26 + (ord(ch) - ord("A") + 1)
     return max(idx - 1, 0)
 
 
+def _local_tag(el: ET.Element) -> str:
+    tag = el.tag
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _collect_si_text_excluding_rph(el: ET.Element) -> str:
+    """Extract text from OOXML `<si>` or `<is>` while skipping `<rPh>` phonetic runs."""
+    parts: list[str] = []
+    for child in el:
+        ctag = _local_tag(child)
+        if ctag == "rPh":
+            continue
+        if ctag == "t":
+            parts.append(child.text or "")
+        else:
+            parts.append(_collect_si_text_excluding_rph(child))
+    return "".join(parts)
+
+
+def _resolve_first_sheet_path(zf: zipfile.ZipFile) -> str | None:
+    names = set(zf.namelist())
+    if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
+        try:
+            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            rid_to_target: dict[str, str] = {}
+            for rel_el in rels_root:
+                if _local_tag(rel_el) == "Relationship":
+                    rid = rel_el.attrib.get("Id", "")
+                    tgt = rel_el.attrib.get("Target", "")
+                    if rid and tgt:
+                        stripped_tgt = tgt.lstrip("/")
+                        norm = (
+                            posixpath.normpath(stripped_tgt)
+                            if stripped_tgt.startswith("xl/")
+                            else posixpath.normpath(posixpath.join("xl", stripped_tgt))
+                        )
+                        rid_to_target[rid] = norm
+            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+            for el in wb_root.iter():
+                if _local_tag(el) == "sheet":
+                    for attr_k, attr_v in el.attrib.items():
+                        if attr_k.endswith("id") and attr_v in rid_to_target:
+                            cand = rid_to_target[attr_v]
+                            if cand in names:
+                                return cand
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _nat_key(s: str) -> list[Any]:
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+    sheet_candidates = sorted(
+        (n for n in names if n.startswith("xl/worksheets/") and n.endswith(".xml")),
+        key=_nat_key,
+    )
+    return sheet_candidates[0] if sheet_candidates else None
+
+
 def _read_xlsx_table(path: Path) -> tuple[list[str], list[dict[str, str]]]:
-    """Read the first worksheet of an `.xlsx` workbook using Python stdlib only."""
+    """Read the first worksheet of an `.xlsx` workbook (Transitional or Strict OOXML) using stdlib only."""
     with zipfile.ZipFile(path, "r") as zf:
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
             ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in ss_root.findall("main:si", XLSX_NS):
-                texts = [t.text or "" for t in si.findall(".//main:t", XLSX_NS)]
-                shared_strings.append("".join(texts))
+            for child in ss_root:
+                if _local_tag(child) == "si":
+                    shared_strings.append(_collect_si_text_excluding_rph(child))
 
-        sheet_candidates = sorted(
-            n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
-        )
-        if not sheet_candidates:
+        sheet_path = _resolve_first_sheet_path(zf)
+        if not sheet_path:
             return [], []
 
-        ws_root = ET.fromstring(zf.read(sheet_candidates[0]))
+        ws_root = ET.fromstring(zf.read(sheet_path))
         matrix: list[list[str]] = []
-        for row_el in ws_root.findall(".//main:sheetData/main:row", XLSX_NS):
+        for row_el in ws_root.iter():
+            if _local_tag(row_el) != "row":
+                continue
             cells_by_col: dict[int, str] = {}
             max_col = -1
-            for c_el in row_el.findall("main:c", XLSX_NS):
-                ref = c_el.attrib.get("r", "A1")
-                col_idx = _col_index_from_ref(ref)
+            next_col = 0
+            for c_el in row_el:
+                if _local_tag(c_el) != "c":
+                    continue
+                ref = c_el.attrib.get("r", "")
+                parsed_col = _col_index_from_ref(ref) if ref else -1
+                col_idx = parsed_col if parsed_col >= 0 else next_col
+                next_col = col_idx + 1
                 max_col = max(max_col, col_idx)
+
                 ctype = c_el.attrib.get("t", "")
                 val = ""
                 if ctype == "s":
-                    v_el = c_el.find("main:v", XLSX_NS)
+                    v_el = next((ch for ch in c_el if _local_tag(ch) == "v"), None)
                     if v_el is not None and v_el.text is not None:
-                        s_idx = int(v_el.text)
-                        if 0 <= s_idx < len(shared_strings):
-                            val = shared_strings[s_idx]
+                        try:
+                            s_idx = int(v_el.text.strip())
+                            if 0 <= s_idx < len(shared_strings):
+                                val = shared_strings[s_idx]
+                        except ValueError:
+                            val = ""
                 elif ctype == "inlineStr":
-                    texts = [t.text or "" for t in c_el.findall(".//main:t", XLSX_NS)]
-                    val = "".join(texts)
+                    is_el = next((ch for ch in c_el if _local_tag(ch) == "is"), c_el)
+                    val = _collect_si_text_excluding_rph(is_el)
                 else:
-                    v_el = c_el.find("main:v", XLSX_NS)
+                    v_el = next((ch for ch in c_el if _local_tag(ch) == "v"), None)
                     if v_el is not None and v_el.text is not None:
                         val = v_el.text
                 cells_by_col[col_idx] = val.strip()
@@ -139,32 +208,34 @@ def _read_xlsx_table(path: Path) -> tuple[list[str], list[dict[str, str]]]:
 
     if not matrix:
         return [], []
-    fieldnames = [h.strip() for h in matrix[0]]
+    raw_headers = [h.strip() for h in matrix[0]]
+    valid_cols = [(i, h) for i, h in enumerate(raw_headers) if h]
+    fieldnames = [h for _, h in valid_cols]
     rows: list[dict[str, str]] = []
     for r in matrix[1:]:
         if not any(cell.strip() for cell in r):
             continue
-        row_dict = {
-            fieldnames[i]: (r[i].strip() if i < len(r) else "")
-            for i in range(len(fieldnames))
-            if fieldnames[i]
-        }
-        rows.append(row_dict)
+        row_dict = {h: (r[i].strip() if i < len(r) else "") for i, h in valid_cols}
+        if any(row_dict.values()):
+            rows.append(row_dict)
     return fieldnames, rows
 
 
 def _write_xlsx_table(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
     """Write a clean, valid OOXML `.xlsx` workbook using Python stdlib only."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    all_rows = [fieldnames] + [[str(r.get(col, "") or "") for col in fieldnames] for r in rows]
+    clean_fields = [f for f in fieldnames if f]
+    all_rows = [clean_fields] + [[str(r.get(col, "") or "") for col in clean_fields] for r in rows]
 
     row_xml_parts: list[str] = []
     for r_idx, row_vals in enumerate(all_rows, start=1):
         cell_parts: list[str] = []
         for c_idx, val in enumerate(row_vals):
             ref = f"{_col_letters(c_idx)}{r_idx}"
-            escaped = xml_escape(val)
-            cell_parts.append(f'<c r="{ref}" t="inlineStr"><is><t>{escaped}</t></is></c>')
+            sanitized = XML_ILLEGAL_CTRL_RE.sub("", val)
+            escaped = xml_escape(sanitized)
+            space_attr = ' xml:space="preserve"' if sanitized != sanitized.strip() else ""
+            cell_parts.append(f'<c r="{ref}" t="inlineStr"><is><t{space_attr}>{escaped}</t></is></c>')
         row_xml_parts.append(f'<row r="{r_idx}">{"".join(cell_parts)}</row>')
 
     sheet_xml = (
@@ -210,59 +281,61 @@ def _write_xlsx_table(path: Path, fieldnames: list[str], rows: list[dict[str, st
         zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
 
 
+def _decode_csv_bytes(raw: bytes) -> str:
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    sample = raw[:400]
+    if b"\x00" in sample:
+        even_nulls = sum(1 for i in range(0, len(sample), 2) if sample[i] == 0)
+        odd_nulls = sum(1 for i in range(1, len(sample), 2) if sample[i] == 0)
+        enc = "utf-16-be" if even_nulls > odd_nulls else "utf-16-le"
+        return raw.decode(enc, errors="replace")
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def read_tabular_file(path: Path) -> tuple[list[str], list[dict[str, str]], str]:
-    """Read `.csv`/`.tsv` (UTF-16LE/BE, UTF-8-SIG, UTF-8, GB18030) or `.xlsx` seamlessly."""
+    """Read `.csv`/`.tsv` (UTF-16LE/BE, UTF-8-SIG, UTF-8, GB18030; TAB/`;`/`,`) or `.xlsx`."""
     if path.suffix.lower() == ".xlsx":
         fields, rows = _read_xlsx_table(path)
         return fields, rows, ","
 
-    raw = path.read_bytes()
-    text: str | None = None
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        text = raw.decode("utf-16", errors="replace")
-    elif b"\x00" in raw[:200]:
-        try:
-            text = raw.decode("utf-16-le")
-        except UnicodeDecodeError:
-            text = raw.decode("utf-16-be", errors="replace")
-    else:
-        for enc in ("utf-8-sig", "utf-8", "gb18030"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-    if text is None:
-        text = raw.decode("utf-8", errors="replace")
-
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    if not lines:
+    text = _decode_csv_bytes(path.read_bytes())
+    non_empty_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not non_empty_lines:
         return [], [], ","
 
-    first_line = lines[0]
-    delimiter = "\t" if "\t" in first_line else ","
-    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-    fieldnames = [f.strip() for f in (reader.fieldnames or []) if f is not None]
+    first_line = non_empty_lines[0]
+    if "\t" in first_line:
+        delimiter = "\t"
+    elif first_line.count(";") > first_line.count(","):
+        delimiter = ";"
+    else:
+        delimiter = ","
+
+    trimmed_text = "\n".join(non_empty_lines)
+    reader = csv.DictReader(io.StringIO(trimmed_text), delimiter=delimiter)
+    fieldnames = [f.strip() for f in (reader.fieldnames or []) if f is not None and f.strip()]
     rows: list[dict[str, str]] = []
     for r in reader:
-        cleaned = {
-            k.strip(): (v or "").strip()
-            for k, v in r.items()
-            if k is not None
-        }
+        cleaned = {k.strip(): (v or "").strip() for k, v in r.items() if k is not None and k.strip()}
         if any(cleaned.values()):
             rows.append(cleaned)
     return fieldnames, rows, delimiter
 
 
 def _pick_col(row: dict[str, str], candidates: tuple[str, ...]) -> str:
-    for c in candidates:
-        if c in row and row[c] is not None:
-            return row[c].strip()
     lower_map = {k.strip().lower(): (v or "").strip() for k, v in row.items()}
     for c in candidates:
-        if c.lower() in lower_map:
-            return lower_map[c.lower()]
+        if c in row and row[c] is not None and row[c].strip():
+            return row[c].strip()
+        lv = lower_map.get(c.lower(), "")
+        if lv:
+            return lv
     return ""
 
 
@@ -277,48 +350,58 @@ def _parse_smd_flag(val: str) -> bool | None:
     return None
 
 
+def _is_comp_low_temp_or_non_smt(comp: ComponentMeta) -> bool:
+    blob = " ".join([comp.footprint, comp.value, comp.manufacturer_part, comp.device_name]).upper()
+    if any(tok in blob for tok in LOW_TEMP_REFLOW_KEYWORDS):
+        return True
+    if DNP_MARKER_RE.search(blob) or comp.value.strip().upper() == "NC":
+        return True
+    return False
+
+
 def _exclusion_reason(
     row: dict[str, str],
     comp_map: dict[str, ComponentMeta],
 ) -> str | None:
     des = _pick_col(row, DESIGNATOR_COLS)
     fp = _pick_col(row, FOOTPRINT_COLS).upper()
-    comment = " ".join(
-        filter(None, [_pick_col(row, COMMENT_COLS), row.get("Value", ""), row.get("Device", "")])
-    ).upper()
+    raw_comment = _pick_col(row, COMMENT_COLS)
+    raw_value = str(row.get("Value", "") or "")
+    raw_device = str(row.get("Device", "") or "")
+    comment = " ".join(filter(None, [raw_comment, raw_value, raw_device])).upper()
     smd_flag = _parse_smd_flag(_pick_col(row, SMD_COLS))
     comp = comp_map.get(des)
 
-    # 1. Authoritative DNP / non-PCB check
+    comp_blob = ""
     if comp is not None:
         if not comp.add_into_bom or not comp.add_into_pcb or comp.mount_type == "DNP":
             return "DNP / non-populated (authoritative EDA metadata)"
-        fp = fp or comp.footprint.upper()
-        comment = (comment + " " + comp.value.upper()).strip()
+        comp_blob = " ".join([comp.footprint, comp.value, comp.manufacturer_part, comp.device_name]).upper()
 
-    if re.search(r"(?:^|[^A-Z0-9])(?:DNP|NO_POP)(?:$|[^A-Z0-9])", comment) or comment.startswith("NC_"):
+    combined_text = f"{fp} {comment} {comp_blob}".strip()
+    is_nc_marker = (
+        raw_comment.strip().upper() == "NC"
+        or raw_value.strip().upper() == "NC"
+        or (comp is not None and comp.value.strip().upper() == "NC")
+    )
+    if DNP_MARKER_RE.search(combined_text) or is_nc_marker:
         return "DNP marker in Comment/Value"
 
-    # 2. Native EasyEDA Pro CPL `SMD` column (`SMD = No`)
     if smd_flag is False:
         return f"Native CPL SMD=No ({fp or des})"
 
-    # 3. Explicit low-temp plastic reflow blacklist (even if someone mis-marked SMD=Yes)
-    if any(tok in fp or tok in comment for tok in LOW_TEMP_REFLOW_KEYWORDS):
+    if any(tok in combined_text for tok in LOW_TEMP_REFLOW_KEYWORDS):
         return f"Low-temp reflow-sensitive connector ({fp or comment})"
 
-    # 4. Authoritative PCB pad-hole geometry from ProjectSnapshot
     if comp is not None:
         if comp.mount_type == "THT":
             return f"THT pad/drill geometry in EDA project ({comp.footprint or des})"
         if comp.mount_type == "SMD":
             return None
 
-    # 5. If CPL explicitly says SMD=Yes and no project override contradicts it, keep it!
     if smd_flag is True:
         return None
 
-    # 6. Fallback heuristics ONLY when neither ProjectSnapshot nor CPL SMD column is available
     if any(tok in fp for tok in FALLBACK_THT_FOOTPRINT_TOKENS):
         return f"THT footprint keyword matched ({fp})"
 
@@ -332,30 +415,68 @@ def _exclusion_reason(
     return None
 
 
+def _expand_designator_token(token: str) -> list[str]:
+    t = token.strip()
+    if not t:
+        return []
+    m = DES_RANGE_RE.match(t)
+    if m:
+        prefix = m.group(1)
+        end_prefix = m.group(3)
+        if end_prefix and end_prefix.upper() != prefix.upper():
+            return [t]
+        start_s, end_s = m.group(2), m.group(4)
+        start, end = int(start_s), int(end_s)
+        pad_width = len(start_s) if start_s.startswith("0") and len(start_s) == len(end_s) else 0
+        if 0 <= end - start <= 500:
+            if pad_width:
+                return [f"{prefix}{i:0{pad_width}d}" for i in range(start, end + 1)]
+            return [f"{prefix}{i}" for i in range(start, end + 1)]
+    return [t]
+
+
 def _extract_bom_smd_designators(
     bom_path: Path,
     comp_map: dict[str, ComponentMeta],
-    excluded_set: set[str],
 ) -> set[str]:
+    """Independently derive expected active SMD designators from BOM (never circularly subtracting CPL exclusions!)."""
     _, bom_rows, _ = read_tabular_file(bom_path)
     smd_set: set[str] = set()
     for r in bom_rows:
         des_field = _pick_col(r, DESIGNATOR_COLS)
         fp = _pick_col(r, FOOTPRINT_COLS).upper()
         val = _pick_col(r, COMMENT_COLS).upper()
-        for token in re.split(r"[,;\s]+", des_field):
-            d = token.strip()
-            if not d or d in excluded_set:
-                continue
-            comp = comp_map.get(d)
-            if comp is not None:
-                if comp.add_into_bom and comp.add_into_pcb and comp.mount_type == "SMD":
-                    smd_set.add(d)
-            else:
-                if not any(tok in fp for tok in FALLBACK_THT_FOOTPRINT_TOKENS) and not any(
-                    tok in fp or tok in val for tok in LOW_TEMP_REFLOW_KEYWORDS
-                ):
-                    smd_set.add(d)
+        smd_col = _parse_smd_flag(_pick_col(r, SMD_COLS))
+        row_blob = f"{fp} {val}"
+        if DNP_MARKER_RE.search(row_blob) or val.strip() == "NC" or smd_col is False:
+            continue
+
+        normalized_des = re.sub(r"\s*([-~])\s*", r"\1", des_field)
+        for raw_tok in re.split(r"[,;\s]+", normalized_des):
+            for d in _expand_designator_token(raw_tok):
+                if not d:
+                    continue
+                comp = comp_map.get(d)
+                if comp is not None:
+                    if (
+                        comp.add_into_bom
+                        and comp.add_into_pcb
+                        and comp.mount_type == "SMD"
+                        and not _is_comp_low_temp_or_non_smt(comp)
+                    ):
+                        smd_set.add(d)
+                else:
+                    des_u = d.upper()
+                    is_tht_prefix = any(
+                        des_u.startswith(p) and len(des_u) > len(p) and des_u[len(p)].isdigit()
+                        for p in FALLBACK_THT_PREFIXES
+                    )
+                    if (
+                        not is_tht_prefix
+                        and not any(tok in fp for tok in FALLBACK_THT_FOOTPRINT_TOKENS)
+                        and not any(tok in row_blob for tok in LOW_TEMP_REFLOW_KEYWORDS)
+                    ):
+                        smd_set.add(d)
     return smd_set
 
 
@@ -366,7 +487,7 @@ def filter_cpl_to_smt_only(
     output_xlsx: str | Path | None = None,
     bom_path: str | Path | None = None,
 ) -> tuple[SmtFilterResult, GateResult]:
-    """Audit raw CPL for THT/DNP contamination, reconcile vs BOM/EDA, and emit `CPL_SMT_ONLY`."""
+    """Audit raw CPL for THT/DNP contamination, reconcile 1:1 vs BOM/EDA, and emit `CPL_SMT_ONLY`."""
     src = Path(cpl_path).resolve()
     fieldnames, rows, _ = read_tabular_file(src)
 
@@ -411,7 +532,8 @@ def filter_cpl_to_smt_only(
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(kept)
-        out_str = str(out_p).replace("\\", "/")
+        out_str = str(out_p).replace("\\", "/"),
+        out_str = out_str[0]
 
     out_xlsx_str: str | None = None
     if output_xlsx is not None:
@@ -425,12 +547,16 @@ def filter_cpl_to_smt_only(
         expected_smd_set = {
             c.designator
             for c in snapshot.authoritative_components()
-            if c.designator and c.add_into_bom and c.add_into_pcb and c.mount_type == "SMD"
+            if c.designator
+            and c.add_into_bom
+            and c.add_into_pcb
+            and c.mount_type == "SMD"
+            and not _is_comp_low_temp_or_non_smt(c)
         }
         expected_smd = len(expected_smd_set)
 
-    kept_set = {_pick_col(r, DESIGNATOR_COLS) for r in kept if _pick_col(r, DESIGNATOR_COLS)}
-    excluded_set = {e.designator for e in excluded if e.designator}
+    kept_des_list = [_pick_col(r, DESIGNATOR_COLS) for r in kept]
+    kept_set = {d for d in kept_des_list if d}
 
     reconcile_findings: list[Finding] = []
     if len(kept) == 0:
@@ -443,8 +569,18 @@ def filter_cpl_to_smt_only(
                 location=str(src).replace("\\", "/"),
             )
         )
+    elif len(kept_set) != len(kept):
+        reconcile_findings.append(
+            Finding(
+                rule_id="SMT-03",
+                severity="P0",
+                category="smt_reconcile",
+                message=f"Purified CPL has duplicate or empty designators (rows={len(kept)}, unique_designators={len(kept_set)}).",
+                location=out_str or str(src).replace("\\", "/"),
+            )
+        )
 
-    if expected_smd is not None and len(kept) != expected_smd:
+    if expected_smd is not None and (len(kept) != expected_smd or kept_set != expected_smd_set):
         missing_in_cpl = sorted(expected_smd_set - kept_set)
         extra_in_cpl = sorted(kept_set - expected_smd_set)
         reconcile_findings.append(
@@ -453,7 +589,7 @@ def filter_cpl_to_smt_only(
                 severity="P0",
                 category="smt_reconcile",
                 message=(
-                    f"CPL_SMT_ONLY count ({len(kept)}) != authoritative active SMD count ({expected_smd}); "
+                    f"CPL_SMT_ONLY set ({len(kept)}) != authoritative active SMD set ({expected_smd}); "
                     f"missing={missing_in_cpl[:10]}, extra={extra_in_cpl[:10]}."
                 ),
                 location=out_str or str(src).replace("\\", "/"),
@@ -465,7 +601,7 @@ def filter_cpl_to_smt_only(
     if bom_path is not None:
         bp = Path(bom_path).resolve()
         if bp.is_file():
-            bom_smd_set = _extract_bom_smd_designators(bp, comp_map, excluded_set)
+            bom_smd_set = _extract_bom_smd_designators(bp, comp_map)
             bom_smd_count = len(bom_smd_set)
             if bom_smd_set != kept_set:
                 missing = sorted(bom_smd_set - kept_set)
@@ -483,6 +619,16 @@ def filter_cpl_to_smt_only(
                         evidence={"missing_in_cpl": missing, "extra_in_cpl": extra},
                     )
                 )
+        else:
+            reconcile_findings.append(
+                Finding(
+                    rule_id="SMT-00-MISSING-BOM",
+                    severity="P0",
+                    category="smt_input",
+                    message=f"Specified BOM file does not exist: {bp}",
+                    location=str(bp).replace("\\", "/"),
+                )
+            )
 
     metrics = {
         "raw_cpl_rows": len(rows),

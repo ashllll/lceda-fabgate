@@ -8,17 +8,18 @@ Checks:
   `Value`) across active components sharing the same `Supplier Part` / `Manufacturer Part`
   (filtering placeholder MPNs like `-`, `N/A`, `TBD`).
 - `SCH-SYNC-01`: Schematic ↔ PCB active component designator synchronization parity
-  (when both SCH and PCB documents are present in the project).
-- `SCH-GRID-01`: 5-unit schematic grid alignment check (`NETOBJECTONGRID` prevention).
-- `SCH-COL-01`: Bounding-box overlap audit across visible `SCH_PAGE` labels/text
-  (respecting `valueVisible`, `rotation`, and ignoring embedded library sub-documents).
-- `SCH-FMT-01`: Optional official `lceda-pro format validate` check when CLI is invoked.
+  (handling multi-unit symbols like `U1A`/`U1.1` and duplicate designators).
+- `SCH-PIN2PAD-01`: Embedded `SYMBOL` pin numbers missing from bound `FOOTPRINT` pads.
+- `SCH-NET-SINGLE-01`: Single-pin dead-end named nets on PCB (including free test pads).
+- `SCH-GRID-01` / `SCH-GRID-WIRE-01` / `SCH-WR-03`: 5-unit schematic grid & orthogonal wire checks.
+- `SCH-NF-04` / `SCH-SH-03` / `SCH-ERC-MATRIX-01` / `SCH-COL-01` / `SCH-PNG-FRESH-01`.
+- `SCH-FMT-01`: Official `lceda-pro format validate` check on `.esch2` streams.
 """
 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ AUTO_NET_RE = re.compile(r"^\$\d+N\d+$", re.IGNORECASE)
 PLACEHOLDER_MPNS = {"", "-", "--", "NA", "N/A", "NC", "DNP", "TBD", "NONE", "NULL"}
 PROBE_ONLY_PREFIXES = ("TP", "FID", "MH", "MARK")
 SPLIT_GROUND_NETS = {"GND", "PGND", "AGND"}
+MULTIPART_DES_RE = re.compile(r"^([A-Za-z]+\d+)(?:\.\d+|[A-Za-z])$")
 
 
 @dataclass(frozen=True)
@@ -54,9 +56,45 @@ class BBox:
         )
 
 
-def _find_unnamed_nets_in_doc(doc: WalDocument) -> list[Finding]:
+def canonical_part_key(comp: ComponentMeta) -> str:
+    """Return normalized upper-case canonical part key (`Supplier Part` or `Manufacturer Part`)."""
+    sp = (comp.supplier_part or "").strip()
+    if sp and sp.upper() not in PLACEHOLDER_MPNS:
+        return sp.upper()
+    mp = (comp.manufacturer_part or "").strip()
+    if mp and mp.upper() not in PLACEHOLDER_MPNS:
+        return mp.upper()
+    return ""
+
+
+def group_components_by_part(components: list[ComponentMeta]) -> dict[str, list[ComponentMeta]]:
+    """Group active BOM components by `Supplier Part` / `Manufacturer Part` (bridging mixed keys)."""
+    active = [c for c in components if c.add_into_bom and c.mount_type != "DNP"]
+    mpn_to_sp: dict[str, str] = {}
+    for c in active:
+        sp = (c.supplier_part or "").strip().upper()
+        mp = (c.manufacturer_part or "").strip().upper()
+        if sp and sp not in PLACEHOLDER_MPNS and mp and mp not in PLACEHOLDER_MPNS:
+            mpn_to_sp.setdefault(mp, sp)
+
+    groups: dict[str, list[ComponentMeta]] = defaultdict(list)
+    for c in active:
+        sp = (c.supplier_part or "").strip().upper()
+        mp = (c.manufacturer_part or "").strip().upper()
+        if sp and sp not in PLACEHOLDER_MPNS:
+            key = sp
+        elif mp and mp not in PLACEHOLDER_MPNS:
+            key = mpn_to_sp.get(mp, mp)
+        else:
+            continue
+        groups[key].append(c)
+    return groups
+
+
+def _find_unnamed_nets_in_doc(doc: WalDocument, net_obj_ids: set[str]) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, str]] = set()
+    wire_ids = {r.record_id for r in doc.by_type("WIRE")}
 
     def _check_net(net_val: Any, rec_id: str, rec_type: str) -> None:
         if not net_val:
@@ -84,22 +122,20 @@ def _find_unnamed_nets_in_doc(doc: WalDocument) -> list[Finding]:
         for field_name in ("net", "netName"):
             if field_name in p:
                 _check_net(p.get(field_name), rec.record_id, rec.record_type)
-        if rec.record_type.upper() == "ATTR" and str(p.get("key") or "").lower() in {"net", "name"}:
-            _check_net(p.get("value"), rec.record_id, "ATTR")
+        if rec.record_type.upper() == "ATTR":
+            k_low = str(p.get("key") or p.get("name") or "").strip().lower()
+            parent = str(p.get("parentId") or "")
+            if k_low in {"net", "global net name"} or (
+                k_low == "name" and (parent in wire_ids or parent in net_obj_ids)
+            ):
+                _check_net(p.get("value"), rec.record_id, "ATTR")
 
     return findings
 
 
 def find_bom_value_splits(components: list[ComponentMeta]) -> list[Finding]:
     """Detect SCH-LB-11: identical active Supplier/Manufacturer Part with conflicting Value."""
-    groups: dict[str, list[ComponentMeta]] = defaultdict(list)
-    for comp in components:
-        if not comp.add_into_bom or comp.mount_type == "DNP":
-            continue
-        part_key = (comp.supplier_part or comp.manufacturer_part).strip()
-        if not part_key or part_key.upper() in PLACEHOLDER_MPNS:
-            continue
-        groups[part_key].append(comp)
+    groups = group_components_by_part(components)
 
     findings: list[Finding] = []
     for part_key, members in sorted(groups.items()):
@@ -158,16 +194,54 @@ def _extract_symbol_pins(sym_doc: WalSubDocument) -> tuple[set[str], int, int]:
     return pin_nums, len(pins), undefined_cnt
 
 
+def _base_designator(des: str, pcb_des_set: set[str]) -> str:
+    if des in pcb_des_set:
+        return des
+    m = MULTIPART_DES_RE.match(des)
+    if m and m.group(1) in pcb_des_set:
+        return m.group(1)
+    return des
+
+
 def _audit_symbol_to_footprint_pin2pad(snapshot: ProjectSnapshot) -> tuple[list[Finding], int]:
     """Detect `SCH-PIN2PAD-01`: schematic SYMBOL pins missing from bound FOOTPRINT pads."""
+    # Prefer schematic-domain SYMBOLs over stale copies embedded in .epcb2,
+    # and prefer PCB-domain FOOTPRINTs over stale copies embedded in .esch2!
     symbols: dict[str, WalSubDocument] = {}
     footprints: dict[str, WalSubDocument] = {}
-    for doc in snapshot.documents:
-        symbols.update(doc.subdocs_by_type("SYMBOL"))
-        footprints.update(doc.subdocs_by_type("FOOTPRINT"))
+    for doc in snapshot.pcb_documents():
+        for k, v in doc.subdocs_by_type("SYMBOL").items():
+            prev = symbols.get(k)
+            if prev is None or v.max_ticket >= prev.max_ticket:
+                symbols[k] = v
+    sch_symbols: dict[str, WalSubDocument] = {}
+    for doc in snapshot.sch_documents():
+        for k, v in doc.subdocs_by_type("SYMBOL").items():
+            prev = sch_symbols.get(k)
+            if prev is None or v.max_ticket >= prev.max_ticket:
+                sch_symbols[k] = v
+    # Schematic SYMBOL takes domain authority over PCB-embedded SYMBOL copy, preserving max_ticket across sheets
+    symbols.update(sch_symbols)
+
+    for doc in snapshot.sch_documents():
+        for k, v in doc.subdocs_by_type("FOOTPRINT").items():
+            prev = footprints.get(k)
+            if prev is None or v.max_ticket >= prev.max_ticket:
+                footprints[k] = v
+    pcb_footprints: dict[str, WalSubDocument] = {}
+    for doc in snapshot.pcb_documents():
+        for k, v in doc.subdocs_by_type("FOOTPRINT").items():
+            prev = pcb_footprints.get(k)
+            if prev is None or v.max_ticket >= prev.max_ticket:
+                pcb_footprints[k] = v
+    # PCB FOOTPRINT takes domain authority over schematic-embedded FOOTPRINT copy, preserving max_ticket
+    footprints.update(pcb_footprints)
 
     findings: list[Finding] = []
     undefined_ic_pins = 0
+    counted_undef_keys: set[tuple[str, str]] = set()
+    pcb_des_set = {c.designator for c in snapshot.pcb_components if c.designator}
+
     for comp in snapshot.sch_components:
         if not comp.add_into_pcb or not comp.symbol_uuid:
             continue
@@ -175,8 +249,12 @@ def _audit_symbol_to_footprint_pin2pad(snapshot: ProjectSnapshot) -> tuple[list[
         if sym_doc is None:
             continue
         sym_pins, _, undef_cnt = _extract_symbol_pins(sym_doc)
-        if (comp.designator or "").upper().startswith("U"):
-            undefined_ic_pins += undef_cnt
+        des_u = (comp.designator or "").upper()
+        if des_u.startswith(("U", "IC")):
+            ukey = (_base_designator(comp.designator or comp.record_id, pcb_des_set), comp.symbol_uuid)
+            if ukey not in counted_undef_keys:
+                counted_undef_keys.add(ukey)
+                undefined_ic_pins += undef_cnt
         if not sym_pins or not comp.footprint_uuid:
             continue
         fp_doc = footprints.get(comp.footprint_uuid)
@@ -215,27 +293,41 @@ def _audit_symbol_to_footprint_pin2pad(snapshot: ProjectSnapshot) -> tuple[list[
     return findings, undefined_ic_pins
 
 
-def _audit_5unit_grid(doc: WalDocument, comps: list[ComponentMeta]) -> list[Finding]:
-    """Check 5-unit schematic grid alignment on placed components and wire endpoints."""
+def _is_on_5unit_grid(val: float) -> bool:
+    rem = val % 5.0
+    return min(rem, 5.0 - rem) < 1e-2
+
+
+def _audit_5unit_grid(
+    doc: WalDocument,
+    comps: list[ComponentMeta],
+    net_objs: list[ComponentMeta],
+) -> list[Finding]:
+    """Check 5-unit schematic grid alignment on placed components, NetFlags/NetPorts, and wire vertices."""
     obs: list[Finding] = []
-    for c in comps:
+    for c in list(comps) + list(net_objs):
         if c.source_file != doc.source_file:
             continue
         if c.x is not None and c.y is not None:
-            if round(c.x % 5.0, 2) not in (0.0, 5.0) or round(c.y % 5.0, 2) not in (0.0, 5.0):
+            if not (_is_on_5unit_grid(c.x) and _is_on_5unit_grid(c.y)):
                 obs.append(
                     Finding(
                         rule_id="SCH-GRID-01",
                         severity="P2",
                         category="schematic_grid",
-                        message=f"Component {c.designator or c.record_id} at ({c.x}, {c.y}) is off 5-unit schematic grid.",
+                        message=f"Object {c.designator or c.value or c.record_id} at ({c.x}, {c.y}) is off 5-unit schematic grid.",
                         location=doc.source_file,
                         designator=c.designator or None,
                     )
                 )
 
+    wire_ids = {r.record_id for r in doc.by_type("WIRE")}
     for rec in doc.by_type("LINE"):
         pl = rec.payload
+        if wire_ids:
+            lg = str(pl.get("lineGroup") or pl.get("parentId") or "")
+            if not lg or lg not in wire_ids:
+                continue
         if "startX" not in pl or "endX" not in pl or "startY" not in pl or "endY" not in pl:
             continue
         try:
@@ -254,7 +346,7 @@ def _audit_5unit_grid(doc: WalDocument, comps: list[ComponentMeta]) -> list[Find
                     evidence={"record_id": rec.record_id, "start": [sx, sy], "end": [ex, ey]},
                 )
             )
-        if any(round(v % 5.0, 2) not in (0.0, 5.0) for v in (sx, sy, ex, ey)):
+        if not all(_is_on_5unit_grid(v) for v in (sx, sy, ex, ey)):
             obs.append(
                 Finding(
                     rule_id="SCH-GRID-WIRE-01",
@@ -280,7 +372,6 @@ def _audit_drafting_conventions(
     obs: list[Finding] = []
     symbols = doc.subdocs_by_type("SYMBOL")
 
-    # 1. Split-ground symbol domain binding: GND->Ground-GND, PGND->Ground-PGND, AGND->Ground-AGND
     for nobj in net_objects:
         if nobj.source_file != doc.source_file or not nobj.symbol_uuid:
             continue
@@ -289,7 +380,8 @@ def _audit_drafting_conventions(
         if not title.startswith("Ground-"):
             continue
         expected_net = title.split("Ground-", 1)[1].strip().upper()
-        actual_net = (nobj.value or "").strip().upper()
+        global_net = str(nobj.attrs.get("Global Net Name") or "").strip()
+        actual_net = (global_net or nobj.value or "").strip().upper()
         if actual_net in SPLIT_GROUND_NETS and expected_net in SPLIT_GROUND_NETS and actual_net != expected_net:
             obs.append(
                 Finding(
@@ -306,7 +398,6 @@ def _audit_drafting_conventions(
                 )
             )
 
-    # 2. A4 bottom-right title-block clearance (`SCH-SH-03`: X in [460, 1160], Y in [10, 190])
     has_a4_frame = any(
         f.source_file == doc.source_file and "A4" in (f.device_name or f.value or "").upper()
         for f in sheet_frames
@@ -331,6 +422,9 @@ def _audit_drafting_conventions(
                     continue
             except (TypeError, ValueError):
                 continue
+            # Ignore full-sheet outer frame border rectangles
+            if x1 <= 30.0 and x2 >= 1100.0 and y2 >= 750.0:
+                continue
             if y1 < 230.0 and x2 > 445.0:
                 obs.append(
                     Finding(
@@ -349,27 +443,32 @@ def _audit_drafting_conventions(
 
 
 def _find_single_pin_named_nets(snapshot: ProjectSnapshot) -> list[Finding]:
-    """Detect `SCH-NET-SINGLE-01`: named electrical nets connected to only 1 component pad."""
+    """Detect `SCH-NET-SINGLE-01`: named electrical nets connected to only 1 physical pad."""
     if len(snapshot.pcb_documents()) != 1 or not snapshot.placed_pads:
         return []
-    pads_by_net: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    # Group by distinct physical pad location/instance (excluding concentric layer-1+layer-12 pairs on same pin)
+    pads_by_net: dict[str, list[tuple[str, str, int, int]]] = defaultdict(list)
     for pad in snapshot.placed_pads:
-        if pad.is_free_pad:
-            continue
         net = (pad.net_name or "").strip()
         if not net or AUTO_NET_RE.match(net):
             continue
         des = (pad.designator or "").strip()
+        if not des and pad.is_free_pad:
+            des = f"FREE_PAD:{pad.record_id}"
         if not des:
             continue
-        pads_by_net[net].append((des, pad.pad_num))
+        # Bucket concentric pads at identical world coordinates & pad_num together,
+        # while keeping physically separated pads sharing `pad_num="SH"` distinct!
+        qx = int(round(pad.world_x_mil / 15.0))
+        qy = int(round(pad.world_y_mil / 15.0))
+        pads_by_net[net].append((des, pad.pad_num, qx, qy))
 
     findings: list[Finding] = []
     for net, endpoints in sorted(pads_by_net.items()):
         unique_endpoints = sorted(set(endpoints))
         if len(unique_endpoints) == 1:
-            des, pnum = unique_endpoints[0]
-            if des.upper().startswith(PROBE_ONLY_PREFIXES):
+            des, pnum, _, _ = unique_endpoints[0]
+            if des.upper().startswith(PROBE_ONLY_PREFIXES) or des.startswith("FREE_PAD:"):
                 continue
             findings.append(
                 Finding(
@@ -386,6 +485,13 @@ def _find_single_pin_named_nets(snapshot: ProjectSnapshot) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _estimate_line_width_factor(line_text: str) -> float:
+    w = 0.0
+    for ch in line_text:
+        w += 1.0 if ord(ch) > 0x2E7F else 0.55
+    return w
 
 
 def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
@@ -408,15 +514,34 @@ def _extract_text_bboxes(doc: WalDocument) -> list[BBox]:
         if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not text or text.startswith("={"):
             continue
         font_h = float(p.get("fontSize") or p.get("height") or 10.0)
-        span = max(font_h * 0.55 * len(text), font_h)
+        lines = text.splitlines() or [text]
+        span = max(max(_estimate_line_width_factor(ln) for ln in lines) * font_h, font_h)
+        total_h = font_h * len(lines)
         rot = int(round(float(p.get("rotation") or 0.0))) % 360
-        w, h = (font_h, span) if rot in (90, 270) else (span, font_h)
+        w, h = (total_h, span) if rot in (90, 270) else (span, total_h)
+
+        align = str(p.get("align") or "").upper()
+        fx, fy = float(x), float(y)
+        if "RIGHT" in align:
+            x1, x2 = fx - w, fx
+        elif "CENTER" in align and not align.startswith("LEFT"):
+            x1, x2 = fx - w / 2.0, fx + w / 2.0
+        else:
+            x1, x2 = fx, fx + w
+
+        if "TOP" in align:
+            y1, y2 = fy - h, fy
+        elif "MIDDLE" in align:
+            y1, y2 = fy - h / 2.0, fy + h / 2.0
+        else:
+            y1, y2 = fy, fy + h
+
         boxes.append(
             BBox(
-                x1=float(x),
-                y1=float(y),
-                x2=float(x) + w,
-                y2=float(y) + h,
+                x1=x1,
+                y1=y1,
+                x2=x2,
+                y2=y2,
                 kind=rtype,
                 label=text,
                 source_file=doc.source_file,
@@ -457,15 +582,13 @@ def _audit_png_freshness(
     snapshot: ProjectSnapshot,
     sch_png_dir: str | Path | None,
 ) -> list[Finding]:
-    """Check `SCH-PNG-FRESH-01`: exported schematic sheet PNGs must have `mtime >= mtime(.esch2)`."""
+    """Check `SCH-PNG-FRESH-01`: exported schematic sheet PNGs must exist and have `mtime >= mtime(.esch2)`."""
     if not sch_png_dir:
         return []
     pdir = Path(sch_png_dir).resolve()
     if not pdir.is_dir():
         return []
     pngs_by_stem = {p.stem.lower(): p for p in pdir.rglob("*.png") if p.is_file()}
-    if not pngs_by_stem:
-        return []
     root = Path(snapshot.root_path)
     obs: list[Finding] = []
     for doc in snapshot.sch_documents():
@@ -473,7 +596,17 @@ def _audit_png_freshness(
         if not esch_file.is_file():
             continue
         png_match = pngs_by_stem.get(Path(doc.source_file).stem.lower())
-        if png_match is not None and png_match.stat().st_mtime + 0.5 < esch_file.stat().st_mtime:
+        if png_match is None:
+            obs.append(
+                Finding(
+                    rule_id="SCH-PNG-FRESH-01",
+                    severity="P1",
+                    category="schematic_render_freshness",
+                    message=f"Missing exported schematic sheet PNG for '{doc.source_file}' in '{pdir.name}'.",
+                    location=str(pdir).replace("\\", "/"),
+                )
+            )
+        elif png_match.stat().st_mtime + 0.5 < esch_file.stat().st_mtime:
             obs.append(
                 Finding(
                     rule_id="SCH-PNG-FRESH-01",
@@ -501,6 +634,7 @@ def run_schematic_gate(
     observations: list[Finding] = []
 
     sch_docs = snapshot.sch_documents()
+    net_obj_ids = {n.record_id for n in snapshot.sch_net_objects}
     unnamed_net_count = 0
     malformed_count = 0
     seen_auto_nets: set[str] = set()
@@ -518,17 +652,16 @@ def run_schematic_gate(
                     evidence={"lines": doc.malformed_lines[:10]},
                 )
             )
-        net_findings = _find_unnamed_nets_in_doc(doc)
+        net_findings = _find_unnamed_nets_in_doc(doc, net_obj_ids)
         for nf in net_findings:
             if nf.net:
                 seen_auto_nets.add(nf.net)
         unnamed_net_count += len(net_findings)
         findings.extend(net_findings)
         observations.extend(_audit_collisions(doc))
-        observations.extend(_audit_5unit_grid(doc, snapshot.sch_components))
+        observations.extend(_audit_5unit_grid(doc, snapshot.sch_components, snapshot.sch_net_objects))
         observations.extend(_audit_drafting_conventions(doc, snapshot.sch_net_objects, snapshot.sch_sheet_frames))
 
-    # Also check synthesized `$<sheet>N<num>` auto-nets present on the synced PCB!
     for net in sorted(snapshot.pcb_nets):
         if AUTO_NET_RE.match(net) and net not in seen_auto_nets:
             seen_auto_nets.add(net)
@@ -546,7 +679,6 @@ def run_schematic_gate(
             else:
                 findings.append(item)
 
-    # Multiple active PCB documents ambiguity guard (prevents stale PCB backups from merging)
     pcb_docs = snapshot.pcb_documents()
     if len(pcb_docs) > 1:
         pcb_files = [d.source_file for d in pcb_docs]
@@ -583,15 +715,63 @@ def run_schematic_gate(
     findings.extend(single_pin_findings)
     observations.extend(_audit_png_freshness(snapshot, sch_png_dir))
 
-    # SCH <-> PCB component designator synchronization parity
+    # Duplicate exact schematic designator check:
+    # Distinct multi-unit symbols in EasyEDA Pro 4.1 share Designator="U1" ONLY when they belong to the
+    # SAME device/symbol family (same device_uuid or same partId base prefix before '.N') AND have distinct non-empty units.
+    # Two unrelated components sharing Designator="R1" (different Device/partId base) or duplicate U1A+U1A MUST fail!
+    sch_des_entries: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for c in snapshot.sch_components:
+        if not c.designator:
+            continue
+        unit_key = str(c.attrs.get("subPartName") or c.attrs.get("_partId") or "").strip()
+        pid = str(c.attrs.get("_partId") or "").strip()
+        base_pid = pid.rsplit(".", 1)[0] if "." in pid else pid
+        family_key = (c.device_uuid or c.symbol_uuid or base_pid or "").strip()
+        sch_des_entries[c.designator].append((family_key, unit_key))
+    dup_sch_des: list[str] = []
+    for des, entries in sorted(sch_des_entries.items()):
+        if len(entries) <= 1:
+            continue
+        units = [u for _, u in entries]
+        fams = {f for f, _ in entries if f}
+        non_empty_units = [u for u in units if u]
+        # Valid multi-unit requires: all units non-empty & unique, AND all share a single device/part family
+        if len(non_empty_units) < len(units) or len(set(non_empty_units)) < len(units) or len(fams) > 1:
+            dup_sch_des.append(des)
+    if dup_sch_des:
+        findings.append(
+            Finding(
+                rule_id="SCH-SYNC-01",
+                severity="P0",
+                category="sch_duplicate_designator",
+                message=f"Duplicate active schematic designator(s): {dup_sch_des}.",
+                evidence={"duplicate_designators": dup_sch_des},
+            )
+        )
+
+    # Duplicate PCB designator check (never silently collapse duplicate PCB parts into a set!)
+    pcb_des_counts = Counter(c.designator for c in snapshot.pcb_components if c.designator)
+    dup_pcb_des = sorted(d for d, cnt in pcb_des_counts.items() if cnt > 1)
+    if dup_pcb_des:
+        findings.append(
+            Finding(
+                rule_id="SCH-SYNC-01",
+                severity="P0",
+                category="pcb_duplicate_designator",
+                message=f"Duplicate active PCB designator(s): {dup_pcb_des}.",
+                evidence={"duplicate_pcb_designators": dup_pcb_des},
+            )
+        )
+
+    # SCH <-> PCB component designator synchronization parity (normalizing multi-part U1A/U1.1 -> U1)
     sync_diff_count = 0
     if sch_docs and len(pcb_docs) == 1:
+        pcb_des = {c.designator for c in snapshot.pcb_components if c.designator}
         sch_des = {
-            c.designator
+            _base_designator(c.designator, pcb_des)
             for c in snapshot.sch_components
             if c.designator and c.add_into_pcb
         }
-        pcb_des = {c.designator for c in snapshot.pcb_components if c.designator}
         sch_only = sorted(sch_des - pcb_des)
         pcb_only = sorted(pcb_des - sch_des)
         if sch_only or pcb_only:
@@ -615,7 +795,7 @@ def run_schematic_gate(
     format_error_count = 0
     for fv in format_validate_results or []:
         if not fv.get("ok"):
-            err_cnt = int(fv.get("error_count", 1))
+            err_cnt = max(int(fv.get("error_count", 1)), 1)
             format_error_count += err_cnt
             findings.append(
                 Finding(
@@ -631,16 +811,14 @@ def run_schematic_gate(
                 )
             )
 
-    active_bom_parts = {
-        (c.supplier_part or c.manufacturer_part).strip()
-        for c in snapshot.sch_components
-        if c.add_into_bom
-        and c.mount_type != "DNP"
-        and (c.supplier_part or c.manufacturer_part).strip()
-        and (c.supplier_part or c.manufacturer_part).strip().upper() not in PLACEHOLDER_MPNS
-    }
+    active_bom_parts = set(group_components_by_part(snapshot.sch_components).keys())
     has_p0 = any(f.severity == "P0" for f in findings)
-    status = "SKIPPED" if not sch_docs else ("FAIL" if has_p0 else "PASS")
+    if has_p0:
+        status = "FAIL"
+    elif not sch_docs and not format_validate_results:
+        status = "SKIPPED"
+    else:
+        status = "PASS"
 
     return GateResult(
         gate_id="G2-SCHEMATIC",

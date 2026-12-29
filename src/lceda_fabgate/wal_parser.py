@@ -4,19 +4,21 @@ Supports:
 - `.eprj3` JSON manifest files & project folders (resolves `sch/` and `pcb/`,
   ignoring stray backup/evidence directories)
 - `.epro2` ZIP archives (read-only in-memory extraction)
-- Standalone `.esch2` / `.epcb2` / `.epan2` record stream files
+- Standalone `.esch2` / `.epcb2` / `.epan2` / `.epru` record stream files
 
 Ground-truth EasyEDA Pro 4.1.140 semantics implemented:
-- Deletion tombstones: both empty payload (`HEADER|||`) and `HEADER||null|`.
+- Deletion tombstones: both empty payload (`HEADER|||`) and `HEADER||null|`, with
+  per-key `(ticket, seq)` tombstone watermarks preventing out-of-order resurrection.
 - Multi-`DOCHEAD` isolation: separates embedded `SYMBOL` / `FOOTPRINT` / `DEVICE` /
   `BLOB` library sub-documents from the main `SCH_PAGE` / `PCB` / `PANEL` sub-document.
 - Monotonic ticket tracking: tracks `max_ticket` across ALL lines (including `DOCHEAD`,
   tombstones, and superseded records) per sub-document.
 - Schematic classification: uses `SYMBOL.META.docType` (`2` = real component,
-  `18`/`19` = NetFlag/NetPort, `20` = Sheet Frame) so GND/power symbols and A4 borders
-  are never miscounted as BOM components.
+  `18`/`19` = NetFlag/NetPort, `20` = Sheet Frame) and falls back to embedded
+  `DEVICE.META.attributes` for `Footprint`/`Symbol` UUIDs and `={...}` templates.
 - PCB pad instantiation: joins `PCB` `COMPONENT` + `Footprint` UUID -> embedded
-  `FOOTPRINT` `PAD`s & `layerId=7/8` paste `FILL`s + `PAD_NET` net mappings.
+  `FOOTPRINT` `PAD`s (preserving `padAngle`, Bottom-layer paste swap, per-pad paste
+  `FILL` overlap, and hybrid SMD+THT connector classification) + `PAD_NET` mappings.
 - Zero-width SMD hole guard: `pad_has_real_hole()` checks `width/height/diameter > 0`
   so LCSC SMD pads storing `{"holeType": "ROUND", "width": 0, "height": 0}` are never
   misclassified as THT.
@@ -24,19 +26,145 @@ Ground-truth EasyEDA Pro 4.1.140 semantics implemented:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
+import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SUPPORTED_DOC_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".epru"}
 MANIFEST_SUFFIXES = {".eprj3", ".eprj2", ".eprj"}
-IGNORED_DIR_TOKENS = {"backup", "backups", "evidence", ".work", ".git", "__pycache__"}
+IGNORED_DIR_EXACT = {"backup", "backups", "evidence", ".work", ".git", "__pycache__"}
 MIL_TO_MM = 0.0254
 LIBRARY_DOC_TYPES = {"SYMBOL", "FOOTPRINT", "DEVICE", "BLOB", "PANEL_LIB"}
+TEMPLATE_TOKEN_RE = re.compile(r"=\{([^{}]+)\}")
+_JSON_DECODER = json.JSONDecoder()
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _polygon_path_bbox_mil(path_obj: Any) -> tuple[float, float, float, float] | None:
+    """Extract `(min_x, min_y, max_x, max_y)` in mil from an EasyEDA Pro polygon `path` list."""
+    if not isinstance(path_obj, list) or not path_obj:
+        return None
+    xs: list[float] = []
+    ys: list[float] = []
+
+    def _collect(seq: list[Any]) -> None:
+        if seq and isinstance(seq[0], str):
+            op = seq[0].upper()
+            if op == "R" and len(seq) >= 5:
+                rx = _safe_float(seq[1])
+                ry = _safe_float(seq[2])
+                rw = _safe_float(seq[3])
+                rh = _safe_float(seq[4])
+                # EasyEDA Pro Y-up rectangle: top-left (rx, ry), width rw (+X), height rh (-Y)
+                xs.extend((rx, rx + rw))
+                ys.extend((ry, ry - rh))
+                return
+            if op in {"CIRCLE", "C"} and len(seq) >= 4:
+                cx = _safe_float(seq[1])
+                cy = _safe_float(seq[2])
+                r = abs(_safe_float(seq[3]))
+                xs.extend((cx - r, cx + r))
+                ys.extend((cy - r, cy + r))
+                return
+
+        i = 0
+        n = len(seq)
+        nums: list[float] = []
+        last_pt: tuple[float, float] | None = None
+
+        def _flush_nums() -> None:
+            nonlocal last_pt
+            for j in range(0, len(nums) - 1, 2):
+                px, py = nums[j], nums[j + 1]
+                xs.append(px)
+                ys.append(py)
+                last_pt = (px, py)
+            nums.clear()
+
+        while i < n:
+            item = seq[i]
+            if isinstance(item, list):
+                _flush_nums()
+                _collect(item)
+                i += 1
+            elif isinstance(item, str):
+                _flush_nums()
+                op = item.upper()
+                if op == "ARC" and i + 3 < n:
+                    sweep_deg = _safe_float(seq[i + 1])
+                    ex = _safe_float(seq[i + 2])
+                    ey = _safe_float(seq[i + 3])
+                    xs.append(ex)
+                    ys.append(ey)
+                    if last_pt is not None and abs(sweep_deg) > 1e-6:
+                        sx, sy = last_pt
+                        dx, dy = ex - sx, ey - sy
+                        chord = math.hypot(dx, dy)
+                        if chord > 1e-9:
+                            rad = math.radians(sweep_deg)
+                            half_s = math.sin(rad / 2.0)
+                            if abs(half_s) > 1e-6:
+                                radius = abs(chord / (2.0 * half_s))
+                                mx, my = (sx + ex) / 2.0, (sy + ey) / 2.0
+                                # Perpendicular offset from chord midpoint to arc center
+                                d_center = math.sqrt(max(0.0, radius * radius - (chord / 2.0) ** 2))
+                                nx, ny = -dy / chord, dx / chord
+                                sign = 1.0 if sweep_deg > 0 else -1.0
+                                # If |sweep| > 180, center lies on opposite side of midpoint
+                                if abs(sweep_deg) > 180.0:
+                                    sign = -sign
+                                acx = mx + sign * nx * d_center
+                                acy = my + sign * ny * d_center
+                                a0 = math.atan2(sy - acy, sx - acx)
+                                steps = max(4, int(math.ceil(abs(sweep_deg) / 30.0)))
+                                for st in range(1, steps):
+                                    ang = a0 + rad * (st / steps)
+                                    xs.append(acx + radius * math.cos(ang))
+                                    ys.append(acy + radius * math.sin(ang))
+                    last_pt = (ex, ey)
+                    i += 4
+                elif op in {"R"} and i + 4 < n:
+                    rx = _safe_float(seq[i + 1])
+                    ry = _safe_float(seq[i + 2])
+                    rw = _safe_float(seq[i + 3])
+                    rh = _safe_float(seq[i + 4])
+                    xs.extend((rx, rx + rw))
+                    ys.extend((ry, ry - rh))
+                    i += 5
+                elif op in {"CIRCLE", "C"} and i + 3 < n:
+                    cx = _safe_float(seq[i + 1])
+                    cy = _safe_float(seq[i + 2])
+                    r = abs(_safe_float(seq[i + 3]))
+                    xs.extend((cx - r, cx + r))
+                    ys.extend((cy - r, cy + r))
+                    i += 4
+                else:
+                    i += 1
+            elif isinstance(item, (int, float)) and not isinstance(item, bool):
+                nums.append(float(item))
+                i += 1
+            else:
+                i += 1
+        _flush_nums()
+
+    _collect(path_obj)
+    if not xs or not ys:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def pad_has_real_hole(pad_payload: dict[str, Any]) -> bool:
@@ -63,7 +191,7 @@ def pad_has_real_hole(pad_payload: dict[str, Any]) -> bool:
             except (TypeError, ValueError):
                 continue
         return False
-    if isinstance(hole, (int, float)):
+    if isinstance(hole, (int, float)) and not isinstance(hole, bool):
         return float(hole) > 0.0
     return False
 
@@ -73,11 +201,33 @@ def pad_dimensions_mm(pad_payload: dict[str, Any]) -> tuple[float, float, str]:
     default_pad = pad_payload.get("defaultPad")
     if isinstance(default_pad, dict):
         ptype = str(default_pad.get("padType") or "").upper()
-        w_mil = float(default_pad.get("width") or default_pad.get("diameter") or 0.0)
-        h_mil = float(default_pad.get("height") or default_pad.get("diameter") or w_mil)
+        if default_pad.get("width") is not None:
+            w_mil = _safe_float(default_pad.get("width"))
+        elif default_pad.get("diameter") is not None:
+            w_mil = _safe_float(default_pad.get("diameter"))
+        else:
+            w_mil = 0.0
+
+        if default_pad.get("height") is not None:
+            h_mil = _safe_float(default_pad.get("height"))
+        elif default_pad.get("diameter") is not None:
+            h_mil = _safe_float(default_pad.get("diameter"))
+        else:
+            h_mil = w_mil
+
+        if ptype == "POLYGON" and w_mil <= 0.0 and h_mil <= 0.0:
+            pb = _polygon_path_bbox_mil(default_pad.get("path"))
+            if pb is not None:
+                w_mil = max(0.0, pb[2] - pb[0])
+                h_mil = max(0.0, pb[3] - pb[1])
         return w_mil * MIL_TO_MM, h_mil * MIL_TO_MM, ptype
-    w_mil = float(pad_payload.get("width") or 0.0)
-    h_mil = float(pad_payload.get("height") or w_mil)
+
+    w_mil = _safe_float(pad_payload.get("width"))
+    h_mil = (
+        _safe_float(pad_payload.get("height"))
+        if pad_payload.get("height") is not None
+        else w_mil
+    )
     return w_mil * MIL_TO_MM, h_mil * MIL_TO_MM, str(pad_payload.get("padType") or "").upper()
 
 
@@ -119,6 +269,7 @@ class WalSubDocument:
     tombstones_dropped: int = 0
     superseded_records: int = 0
     records: list[WalRecord] = field(default_factory=list)
+    tombstone_wm: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
 
     def by_type(self, record_type: str) -> list[WalRecord]:
         target = record_type.upper()
@@ -184,9 +335,34 @@ class WalDocument:
         target = doc_type.upper()
         result: dict[str, WalSubDocument] = {}
         for s in self.subdocs:
-            if s.doc_type.upper() == target:
-                key = s.uuid or str(s.doc_index)
+            if s.doc_type.upper() != target:
+                continue
+            key = s.uuid or str(s.doc_index)
+            if key not in result:
                 result[key] = s
+            else:
+                # Merge duplicate DOCHEAD UUID blocks by (record_type, record_id) ticket/seq + tombstones
+                prev_sd = result[key]
+                merged_tomb: dict[tuple[str, str], tuple[int, int]] = dict(prev_sd.tombstone_wm)
+                for tk, wm in s.tombstone_wm.items():
+                    prev_wm = merged_tomb.get(tk)
+                    if prev_wm is None or wm >= prev_wm:
+                        merged_tomb[tk] = wm
+
+                merged_map: dict[tuple[str, str], WalRecord] = {}
+                for r in list(prev_sd.records) + list(s.records):
+                    rk = (r.record_type, r.record_id)
+                    twm = merged_tomb.get(rk)
+                    if twm is not None and (r.ticket, r.seq) <= twm:
+                        continue
+                    existing = merged_map.get(rk)
+                    if existing is None or (r.ticket, r.seq) >= (existing.ticket, existing.seq):
+                        merged_map[rk] = r
+                combined = copy.copy(s)
+                combined.max_ticket = max(prev_sd.max_ticket, s.max_ticket)
+                combined.tombstone_wm = merged_tomb
+                combined.records = sorted(merged_map.values(), key=lambda rec: rec.seq)
+                result[key] = combined
         return result
 
 
@@ -240,7 +416,39 @@ class PlacedPad:
     bottom_paste_expansion: float | None
     is_free_pad: bool = False
     footprint_paste_fill_count: int = 0
+    overlapping_paste_fill_count: int = 0
+    pad_angle: float = 0.0
+    is_concentric_tht_pad: bool = False
     raw_payload: dict[str, Any] = field(default_factory=dict)
+
+
+def _mark_concentric_tht_pads_and_infer_mount(pads: list[PlacedPad]) -> str:
+    """Mark SMD-layer flange pads concentric with THT holes and classify mount type (`SMD` vs `THT`).
+
+    - Pure THT / pogo pin (e.g. `TP_TCK` with concentric layer-1 flange + layer-12 hole at same pin):
+      0 distinct non-hole SMD pads -> `"THT"`.
+    - Hybrid reflow SMD connector (e.g. USB-C with 16 SMD signal pads + 4 THT shield legs):
+      >=1 distinct non-hole SMD pads -> `"SMD"` (while hole/concentric pads still require 0 paste).
+    """
+    hole_pads = [p for p in pads if p.layer_id == 12 or p.has_real_hole]
+    if not hole_pads:
+        return "SMD"
+
+    for p in pads:
+        if p.layer_id in (1, 2) and not p.has_real_hole:
+            for hp in hole_pads:
+                dist_mil = math.hypot(p.world_x_mil - hp.world_x_mil, p.world_y_mil - hp.world_y_mil)
+                same_num_close = bool(p.pad_num and p.pad_num == hp.pad_num and dist_mil <= 45.0)
+                if dist_mil <= 15.0 or same_num_close:
+                    p.is_concentric_tht_pad = True
+                    break
+
+    distinct_smd_pads = [
+        p
+        for p in pads
+        if p.layer_id in (1, 2) and not p.has_real_hole and not p.is_concentric_tht_pad
+    ]
+    return "SMD" if distinct_smd_pads else "THT"
 
 
 @dataclass
@@ -274,20 +482,36 @@ class ProjectSnapshot:
         pcb_by_des = {c.designator: c for c in self.pcb_components if c.designator}
         pads_by_des: dict[str, list[PlacedPad]] = {}
         for pad in self.placed_pads:
-            if pad.designator:
+            if pad.designator and not pad.is_free_pad:
                 pads_by_des.setdefault(pad.designator, []).append(pad)
 
         enriched: list[ComponentMeta] = []
+        seen_sch_des: set[str] = set()
+        multipart_re = re.compile(r"^([A-Za-z_]+\d+)(?:[A-Za-z]|\.\d+)$")
         for comp in self.sch_components:
-            pcb = pcb_by_des.get(comp.designator)
-            pads = pads_by_des.get(comp.designator, [])
+            eff_des = comp.designator
+            if eff_des and eff_des not in pcb_by_des:
+                m_mp = multipart_re.match(eff_des)
+                if m_mp and m_mp.group(1) in pcb_by_des:
+                    eff_des = m_mp.group(1)
+            if eff_des and eff_des in seen_sch_des:
+                # Multi-unit symbol sharing one physical PCB package (e.g. U1A + U1B -> U1, or U1 part1 + part2)
+                continue
+            if eff_des:
+                seen_sch_des.add(eff_des)
+            pcb = pcb_by_des.get(eff_des)
+            pads = pads_by_des.get(eff_des, [])
             mount = comp.mount_type
             if not comp.add_into_bom or mount == "DNP":
                 mount = "DNP"
             elif pads:
-                if any(p.layer_id == 12 or p.has_real_hole for p in pads):
+                inferred = _mark_concentric_tht_pads_and_infer_mount(pads)
+                if inferred == "THT":
                     mount = "THT"
                 elif comp.mount_type != "THT":
+                    mount = "SMD"
+                else:
+                    # Hybrid SMD+THT part whose schematic footprint name had "TH" token
                     mount = "SMD"
             elif pcb is not None and pcb.mount_type in {"THT", "SMD", "DNP"}:
                 mount = pcb.mount_type
@@ -297,7 +521,7 @@ class ProjectSnapshot:
                     record_id=comp.record_id,
                     source_file=comp.source_file,
                     domain=comp.domain,
-                    designator=comp.designator,
+                    designator=eff_des,
                     value=comp.value,
                     supplier_part=comp.supplier_part,
                     manufacturer_part=comp.manufacturer_part,
@@ -317,6 +541,11 @@ class ProjectSnapshot:
                     attrs=dict(comp.attrs),
                 )
             )
+
+        # Preserve PCB-only components (e.g. mechanical shields / PCB-only DNP parts)
+        for pcomp in self.pcb_components:
+            if pcomp.designator and pcomp.designator not in seen_sch_des:
+                enriched.append(pcomp)
         return enriched
 
 
@@ -350,8 +579,8 @@ def parse_wal_line(raw_line: str) -> tuple[dict[str, Any], Any] | None:
     """Parse one pipe-delimited EasyEDA Pro WAL line.
 
     Supports real EasyEDA Pro 4.1.x framing:
-    - `HEADER||PAYLOAD|` and `HEADER||PAYLOAD`
-    - Empty-payload deletion tombstones: `HEADER|||` and `HEADER||`
+    - `HEADER||PAYLOAD|`, `HEADER||PAYLOAD|meta|`, and `HEADER||PAYLOAD`
+    - Empty-payload deletion tombstones: `HEADER|||`, `HEADER|||meta|`, and `HEADER||`
     - Explicit null deletion tombstones: `HEADER||null|` and `HEADER||null`
     Returns `(header_dict, payload_obj_or_none)` or `None` for empty lines.
     """
@@ -366,22 +595,16 @@ def parse_wal_line(raw_line: str) -> tuple[dict[str, Any], Any] | None:
     if not isinstance(header, dict):
         raise ValueError("WAL header is not a JSON object")
 
-    payload_str = rest
-    if payload_str.endswith("|"):
-        payload_str = payload_str[:-1]
-    elif "|" in payload_str:
-        if payload_str.startswith("|") or payload_str.startswith("null|"):
-            payload_str = payload_str.split("|", 1)[0]
-        elif payload_str.startswith("{") or payload_str.startswith("["):
-            last_brace = max(payload_str.rfind("}"), payload_str.rfind("]"))
-            if last_brace != -1 and payload_str[last_brace + 1 :].startswith("|"):
-                payload_str = payload_str[: last_brace + 1]
-
-    cleaned = payload_str.strip()
-    if cleaned == "" or cleaned == "null":
+    s = rest.lstrip()
+    if not s or s.startswith("|"):
+        return header, None
+    if s == "null" or s.startswith("null|"):
         return header, None
 
-    payload = json.loads(cleaned)
+    payload, end_idx = _JSON_DECODER.raw_decode(s)
+    tail = s[end_idx:].strip()
+    if tail and not tail.startswith("|"):
+        raise ValueError(f"Unexpected trailing characters after WAL payload: {tail[:32]!r}")
     return header, payload
 
 
@@ -409,6 +632,7 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
     doc = WalDocument(source_file=source_file, doc_kind="UNKNOWN")
     subdocs: list[WalSubDocument] = []
     active_by_subdoc: list[dict[tuple[str, str], WalRecord]] = []
+    tombstone_wm_by_subdoc: list[dict[tuple[str, str], tuple[int, int]]] = []
     seq = 0
 
     def _ensure_subdoc(line_no: int) -> WalSubDocument:
@@ -423,6 +647,7 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
             )
             subdocs.append(sd)
             active_by_subdoc.append({})
+            tombstone_wm_by_subdoc.append({})
         return subdocs[-1]
 
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
@@ -441,15 +666,20 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
             continue
 
         header, payload = parsed
-        doc.parsed_lines += 1
-        seq += 1
-
         rec_type = str(header.get("type") or "").strip()
         if not rec_type:
             doc.malformed_lines.append((line_no, "Header missing 'type'"))
             continue
 
-        ticket = int(header.get("ticket", 0) or 0)
+        raw_ticket = header.get("ticket", 0)
+        try:
+            ticket = int(raw_ticket if raw_ticket is not None else 0)
+        except (TypeError, ValueError) as exc:
+            doc.malformed_lines.append((line_no, f"Invalid non-integer ticket {raw_ticket!r}: {exc}"))
+            continue
+
+        doc.parsed_lines += 1
+        seq += 1
         if ticket > doc.max_ticket:
             doc.max_ticket = ticket
 
@@ -466,6 +696,7 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
             )
             subdocs.append(sd)
             active_by_subdoc.append({})
+            tombstone_wm_by_subdoc.append({})
             continue
 
         sd = _ensure_subdoc(line_no)
@@ -474,6 +705,7 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
             sd.max_ticket = ticket
 
         active = active_by_subdoc[-1]
+        tomb_wm = tombstone_wm_by_subdoc[-1]
         raw_id = header.get("id")
         rec_id = (
             raw_id
@@ -485,11 +717,20 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
         key = (rec_type, rec_id)
 
         if payload is None:
+            prev_wm = tomb_wm.get(key)
+            if prev_wm is None or (ticket, seq) > prev_wm:
+                tomb_wm[key] = (ticket, seq)
             prev = active.get(key)
             if prev is not None and (ticket, seq) >= (prev.ticket, prev.seq):
                 del active[key]
             sd.tombstones_dropped += 1
             doc.tombstones_dropped += 1
+            continue
+
+        wm = tomb_wm.get(key)
+        if wm is not None and (ticket, seq) <= wm:
+            sd.superseded_records += 1
+            doc.superseded_records += 1
             continue
 
         if not isinstance(payload, dict):
@@ -513,9 +754,13 @@ def fold_wal_stream(text: str, source_file: str) -> WalDocument:
             active[key] = new_rec
             sd.superseded_records += 1
             doc.superseded_records += 1
+        else:
+            sd.superseded_records += 1
+            doc.superseded_records += 1
 
-    for sd, active in zip(subdocs, active_by_subdoc):
+    for sd, active, twm in zip(subdocs, active_by_subdoc, tombstone_wm_by_subdoc):
         sd.records = sorted(active.values(), key=lambda r: r.seq)
+        sd.tombstone_wm = twm
 
     doc.subdocs = subdocs
     doc.doc_kind = _infer_doc_kind(source_file, subdocs)
@@ -556,6 +801,41 @@ def _extract_uuid_field(attrs: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _expand_template_str(raw: str, lookup: Callable[[str], str], max_depth: int = 4) -> str:
+    """Safely expand EasyEDA Pro `={AttrName}` expressions (including multi-token & chained)."""
+    cur = (raw or "").strip()
+    if "={" not in cur:
+        return cur
+    seen: set[str] = {cur}
+    for _ in range(max_depth):
+        if "={" not in cur:
+            break
+
+        def _repl(m: re.Match[str]) -> str:
+            attr_key = m.group(1).strip()
+            if not attr_key:
+                return ""
+            resolved = lookup(attr_key).strip()
+            if resolved == m.group(0):
+                return ""
+            return resolved
+
+        nxt = TEMPLATE_TOKEN_RE.sub(_repl, cur).strip()
+        if nxt == cur or nxt in seen:
+            cur = TEMPLATE_TOKEN_RE.sub("", nxt).strip()
+            break
+        seen.add(nxt)
+        cur = nxt
+    return cur
+
+
+def _merge_child_attrs_non_clobber(base: dict[str, Any], child_attrs: dict[str, Any]) -> None:
+    """Merge child `ATTR` overrides without letting empty/null overrides wipe populated base fields."""
+    for k, v in child_attrs.items():
+        if v not in (None, "") or k not in base:
+            base[k] = v
+
+
 def _parse_bool(val: Any, default: bool = True) -> bool:
     if val is None or val == "":
         return default
@@ -576,7 +856,9 @@ def _infer_mount_type_heuristic(
     add_into_bom: bool,
     attrs: dict[str, Any],
 ) -> str:
-    if not add_into_bom or "DNP" in value.upper() or "DNP" in str(attrs.get("Comment", "")).upper():
+    if not add_into_bom or re.search(r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", value.upper()) or re.search(
+        r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", str(attrs.get("Comment", "")).upper()
+    ):
         return "DNP"
     explicit = str(attrs.get("MountType") or attrs.get("mountType") or "").strip().upper()
     if explicit in {"SMD", "THT", "DNP"}:
@@ -607,7 +889,10 @@ def _extract_sch_components(
         parent_id = str(p.get("parentId") or "")
         key = str(p.get("key") or p.get("name") or "")
         if parent_id and key:
-            attrs_by_parent.setdefault(parent_id, {})[key] = p.get("value")
+            val = p.get("value")
+            bucket = attrs_by_parent.setdefault(parent_id, {})
+            if val not in (None, "") or key not in bucket:
+                bucket[key] = val
 
     real_comps: list[ComponentMeta] = []
     net_objs: list[ComponentMeta] = []
@@ -619,12 +904,35 @@ def _extract_sch_components(
         raw_attrs = p.get("attrs")
         if isinstance(raw_attrs, dict):
             merged.update(raw_attrs)
+        if p.get("partId"):
+            merged.setdefault("_partId", str(p.get("partId")))
         if rec.record_id in attrs_by_parent:
-            merged.update(attrs_by_parent[rec.record_id])
+            _merge_child_attrs_non_clobber(merged, attrs_by_parent[rec.record_id])
 
-        sym_uuid = _extract_uuid_field(merged, "Symbol", "SymbolName")
-        dev_uuid = _extract_uuid_field(merged, "Device", "DeviceName")
-        fp_uuid = _extract_uuid_field(merged, "Footprint", "FootprintName")
+        dev_uuid = (
+            _extract_uuid_field(merged, "Device")
+            or (str(p.get("device") or "").strip() if isinstance(p.get("device"), str) else "")
+            or _extract_uuid_field(merged, "DeviceName")
+        )
+        dev_attrs: dict[str, Any] = {}
+        if dev_uuid and dev_uuid in devices:
+            raw_dev_attrs = devices[dev_uuid].meta().get("attributes")
+            if isinstance(raw_dev_attrs, dict):
+                dev_attrs = raw_dev_attrs
+
+        sym_uuid = (
+            _extract_uuid_field(merged, "Symbol")
+            or _extract_uuid_field(dev_attrs, "Symbol")
+            or _extract_uuid_field(merged, "SymbolName")
+            or _extract_uuid_field(dev_attrs, "SymbolName")
+        )
+        fp_uuid = (
+            _extract_uuid_field(merged, "Footprint")
+            or (str(p.get("footprint") or "").strip() if isinstance(p.get("footprint"), str) else "")
+            or _extract_uuid_field(dev_attrs, "Footprint")
+            or _extract_uuid_field(merged, "FootprintName")
+            or _extract_uuid_field(dev_attrs, "FootprintName")
+        )
 
         sym_doc_type: int | None = None
         if sym_uuid and sym_uuid in symbols:
@@ -635,13 +943,6 @@ def _extract_sch_components(
                 except (TypeError, ValueError):
                     sym_doc_type = None
 
-        # Merge fallback attributes from embedded DEVICE META if absent on instance
-        dev_attrs: dict[str, Any] = {}
-        if dev_uuid and dev_uuid in devices:
-            raw_dev_attrs = devices[dev_uuid].meta().get("attributes")
-            if isinstance(raw_dev_attrs, dict):
-                dev_attrs = raw_dev_attrs
-
         def _get_str(*keys: str) -> str:
             val = _extract_attr_str(merged, *keys)
             if val:
@@ -649,18 +950,10 @@ def _extract_sch_components(
             return _extract_attr_str(dev_attrs, *keys)
 
         designator = _get_str("Designator", "designator") or str(p.get("designator") or "")
-        # Evaluate EasyEDA Pro `={AttrName}` template expressions (e.g. `={Manufacturer Part}`, `={Value}`)
-        raw_val = _get_str("Value", "value")
+        raw_val = _expand_template_str(_get_str("Value", "value"), lambda k: _get_str(k))
         if not raw_val:
-            fallback_name = _get_str("Comment", "Name")
-            if fallback_name:
-                tmpl = None
-                if fallback_name.startswith("={") and fallback_name.endswith("}"):
-                    tmpl = fallback_name[2:-1].strip()
-                if tmpl:
-                    raw_val = _get_str(tmpl) if tmpl not in ("Comment", "Name") else ""
-                else:
-                    raw_val = fallback_name
+            fallback_name = _expand_template_str(_get_str("Comment", "Name"), lambda k: _get_str(k))
+            raw_val = fallback_name
 
         supplier_part = _get_str("Supplier Part", "LCSC Part", "LCSC", "supplierPart")
         mfg_part = _get_str("Manufacturer Part", "MPN", "manufacturerPart")
@@ -670,18 +963,34 @@ def _extract_sch_components(
             if fp_title:
                 footprint = fp_title
         device_name = _get_str("DeviceName", "Device", "deviceName")
+        if dev_uuid and dev_uuid in devices:
+            dev_title = str(devices[dev_uuid].meta().get("title") or "").strip()
+            if dev_title and (not device_name or device_name == dev_uuid):
+                device_name = dev_title
 
-        # Identify NetFlag/NetPort (18/19) and Sheet Frames (20) cleanly
         is_net_obj = sym_doc_type in (18, 19) or (
             sym_doc_type is None and not designator and bool(merged.get("Global Net Name"))
         )
         is_frame = sym_doc_type == 20 or "Drawing-Symbol_" in device_name
 
+        def _first_non_empty(*vals: Any) -> Any:
+            for v in vals:
+                if v is not None and str(v).strip() != "":
+                    return v
+            return None
+
         add_into_bom = _parse_bool(
-            merged.get("Add into BOM", p.get("addIntoBom")), default=True
+            _first_non_empty(merged.get("Add into BOM"), dev_attrs.get("Add into BOM"), p.get("addIntoBom")),
+            default=True,
         )
         add_into_pcb = _parse_bool(
-            merged.get("Convert to PCB", merged.get("Add into PCB", p.get("addIntoPcb"))),
+            _first_non_empty(
+                merged.get("Convert to PCB"),
+                merged.get("Add into PCB"),
+                dev_attrs.get("Convert to PCB"),
+                dev_attrs.get("Add into PCB"),
+                p.get("addIntoPcb"),
+            ),
             default=True,
         )
         mount_type = _infer_mount_type_heuristic(footprint, designator, raw_val, add_into_bom, merged)
@@ -705,7 +1014,7 @@ def _extract_sch_components(
             mount_type=mount_type,
             x=float(p["x"]) if isinstance(p.get("x"), (int, float)) else None,
             y=float(p["y"]) if isinstance(p.get("y"), (int, float)) else None,
-            angle=float(p.get("rotation") or 0.0),
+            angle=_safe_float(p.get("rotation"), 0.0),
             attrs=merged,
         )
         if is_frame:
@@ -735,6 +1044,17 @@ def _transform_local_pad(
     return wx, wy
 
 
+def _extract_paste_fill_boxes(fp_sub: WalSubDocument) -> list[tuple[int, tuple[float, float, float, float] | None]]:
+    """Extract `(layer_id, local_bbox_mil_or_none)` for all paste FILL/POLY records in a footprint."""
+    boxes: list[tuple[int, tuple[float, float, float, float] | None]] = []
+    for f in fp_sub.by_type("FILL") + fp_sub.by_type("POLY"):
+        lid = f.payload.get("layerId")
+        if lid in (7, 8):
+            bbox = _polygon_path_bbox_mil(f.payload.get("path"))
+            boxes.append((int(lid), bbox))
+    return boxes
+
+
 def _extract_pcb_entities(
     doc: WalDocument,
 ) -> tuple[list[ComponentMeta], list[PlacedPad], set[str]]:
@@ -746,16 +1066,17 @@ def _extract_pcb_entities(
     footprints = doc.subdocs_by_type("FOOTPRINT")
     devices = doc.subdocs_by_type("DEVICE")
 
-    # 1. Index child ATTRs on PCB sub-document only
     attrs_by_parent: dict[str, dict[str, Any]] = {}
     for rec in main.by_type("ATTR"):
         p = rec.payload
         parent_id = str(p.get("parentId") or "")
         key = str(p.get("key") or p.get("name") or "")
         if parent_id and key:
-            attrs_by_parent.setdefault(parent_id, {})[key] = p.get("value")
+            val = p.get("value")
+            bucket = attrs_by_parent.setdefault(parent_id, {})
+            if val not in (None, "") or key not in bucket:
+                bucket[key] = val
 
-    # 2. Index PAD_NET: id == '["PAD_NET", compId, padNum, padLocalId]'
     pad_nets: dict[tuple[str, str, str], str] = {}
     pad_nets_by_num: dict[tuple[str, str], str] = {}
     nets: set[str] = set()
@@ -775,25 +1096,19 @@ def _extract_pcb_entities(
             pnum = str(raw_id[2])
             plocal = str(raw_id[3]) if len(raw_id) >= 4 else ""
             pad_nets[(cid, pnum, plocal)] = net
-            pad_nets_by_num[(cid, pnum)] = net
+            if (cid, pnum) not in pad_nets_by_num or net:
+                pad_nets_by_num[(cid, pnum)] = net
 
-    for rtype in ("LINE", "VIA", "POUR", "COPPER_AREA"):
+    for rtype in ("LINE", "TRACK", "VIA", "POUR", "COPPER_AREA", "PAD"):
         for rec in main.by_type(rtype):
             n = str(rec.payload.get("netName") or rec.payload.get("net") or "").strip()
             if n:
                 nets.add(n)
 
-    # 3. Precompute embedded FOOTPRINT paste FILL count (layerId 7 or 8)
-    fp_paste_fill_counts: dict[str, int] = {}
-    for fp_uuid, fp_sub in footprints.items():
-        cnt = sum(
-            1
-            for f in fp_sub.by_type("FILL") + fp_sub.by_type("POLY")
-            if f.payload.get("layerId") in (7, 8)
-        )
-        fp_paste_fill_counts[fp_uuid] = cnt
+    fp_paste_fills: dict[str, list[tuple[int, tuple[float, float, float, float] | None]]] = {
+        fp_uuid: _extract_paste_fill_boxes(fp_sub) for fp_uuid, fp_sub in footprints.items()
+    }
 
-    # 4. Extract PCB components and instantiate their footprint pads
     pcb_comps: list[ComponentMeta] = []
     placed_pads: list[PlacedPad] = []
 
@@ -803,96 +1118,141 @@ def _extract_pcb_entities(
         if isinstance(p.get("attrs"), dict):
             merged.update(p["attrs"])
         if rec.record_id in attrs_by_parent:
-            merged.update(attrs_by_parent[rec.record_id])
+            _merge_child_attrs_non_clobber(merged, attrs_by_parent[rec.record_id])
 
-        fp_uuid = _extract_uuid_field(merged, "Footprint", "FootprintName")
-        dev_uuid = _extract_uuid_field(merged, "Device", "DeviceName")
-        fp_sub = footprints.get(fp_uuid) if fp_uuid else None
-        fp_title = str(fp_sub.meta().get("title") or "").strip() if fp_sub else ""
-
+        dev_uuid = (
+            _extract_uuid_field(merged, "Device")
+            or (str(p.get("device") or "").strip() if isinstance(p.get("device"), str) else "")
+            or _extract_uuid_field(merged, "DeviceName")
+        )
         dev_attrs: dict[str, Any] = {}
         if dev_uuid and dev_uuid in devices:
             raw_da = devices[dev_uuid].meta().get("attributes")
             if isinstance(raw_da, dict):
                 dev_attrs = raw_da
 
-        designator = _extract_attr_str(merged, "Designator", "designator") or str(p.get("designator") or "")
-        value = _extract_attr_str(merged, "Value", "value", "Name") or _extract_attr_str(dev_attrs, "Value")
-        supplier_part = _extract_attr_str(merged, "Supplier Part", "LCSC Part") or _extract_attr_str(
-            dev_attrs, "Supplier Part", "LCSC Part"
+        fp_uuid = (
+            _extract_uuid_field(merged, "Footprint")
+            or (str(p.get("footprint") or "").strip() if isinstance(p.get("footprint"), str) else "")
+            or _extract_uuid_field(dev_attrs, "Footprint")
+            or _extract_uuid_field(merged, "FootprintName")
+            or _extract_uuid_field(dev_attrs, "FootprintName")
         )
-        mfg_part = _extract_attr_str(merged, "Manufacturer Part", "MPN") or _extract_attr_str(
-            dev_attrs, "Manufacturer Part", "MPN"
+        fp_sub = footprints.get(fp_uuid) if fp_uuid else None
+        fp_title = str(fp_sub.meta().get("title") or "").strip() if fp_sub else ""
+
+        def _get_pcb_str(*keys: str) -> str:
+            v = _extract_attr_str(merged, *keys)
+            if v:
+                return v
+            return _extract_attr_str(dev_attrs, *keys)
+
+        designator = _get_pcb_str("Designator", "designator") or str(p.get("designator") or "")
+        raw_val = _expand_template_str(_get_pcb_str("Value", "value"), lambda k: _get_pcb_str(k))
+        if not raw_val:
+            raw_val = _expand_template_str(_get_pcb_str("Comment", "Name"), lambda k: _get_pcb_str(k))
+        value = raw_val
+        supplier_part = _get_pcb_str("Supplier Part", "LCSC Part")
+        mfg_part = _get_pcb_str("Manufacturer Part", "MPN")
+        footprint = fp_title or _get_pcb_str("FootprintName", "Footprint")
+        device_name = _get_pcb_str("DeviceName", "Device")
+        raw_bom = next(
+            (v for v in (merged.get("Add into BOM"), dev_attrs.get("Add into BOM"), p.get("addIntoBom")) if v is not None and str(v).strip() != ""),
+            None,
         )
-        footprint = fp_title or _extract_attr_str(merged, "FootprintName", "Footprint")
-        device_name = _extract_attr_str(merged, "DeviceName", "Device")
-        add_into_bom = _parse_bool(merged.get("Add into BOM", p.get("addIntoBom")), default=True)
+        add_into_bom = _parse_bool(raw_bom, default=True)
 
-        cx = float(p.get("x") or 0.0)
-        cy = float(p.get("y") or 0.0)
-        angle = float(p.get("angle") or p.get("rotation") or 0.0)
-        comp_layer = int(p.get("layerId") or 1)
+        cx = _safe_float(p.get("x"), 0.0)
+        cy = _safe_float(p.get("y"), 0.0)
+        angle = _safe_float(p.get("angle", p.get("rotation")), 0.0)
+        comp_layer = int(_safe_float(p.get("layerId"), 1.0)) or 1
 
-        comp_has_tht_pad = False
+        comp_pads: list[PlacedPad] = []
         if fp_sub is not None:
-            fill_cnt = fp_paste_fill_counts.get(fp_uuid, 0)
+            fills = fp_paste_fills.get(fp_uuid, [])
+            fill_cnt = len(fills)
             for pad_rec in fp_sub.by_type("PAD"):
                 pp = pad_rec.payload
                 w_mm, h_mm, ptype = pad_dimensions_mm(pp)
                 has_hole = pad_has_real_hole(pp)
-                raw_lid = int(pp.get("layerId") or 1)
+                raw_lid = int(_safe_float(pp.get("layerId"), 1.0)) or 1
+                pad_angle = _safe_float(pp.get("padAngle", pp.get("rotation")), 0.0)
+
+                raw_top_exp = pp.get("topPasteExpansion", pp.get("pasteMaskExpansion"))
+                raw_bot_exp = pp.get("bottomPasteExpansion")
+                top_f = float(raw_top_exp) if isinstance(raw_top_exp, (int, float)) else None
+                bot_f = float(raw_bot_exp) if isinstance(raw_bot_exp, (int, float)) else None
+
                 if comp_layer == 2 and raw_lid in (1, 2):
                     eff_lid = 2 if raw_lid == 1 else 1
+                    # Top-authored footprint pad flipped onto Bottom uses its topPasteExpansion on Bottom paste!
+                    top_f, bot_f = bot_f, top_f
                 else:
                     eff_lid = raw_lid
-                if eff_lid == 12 or has_hole:
-                    comp_has_tht_pad = True
 
-                wx, wy = _transform_local_pad(
-                    cx,
-                    cy,
-                    angle,
-                    comp_layer,
-                    float(pp.get("centerX") or 0.0),
-                    float(pp.get("centerY") or 0.0),
-                )
+                lcx = _safe_float(pp.get("centerX"), 0.0)
+                lcy = _safe_float(pp.get("centerY"), 0.0)
+                wx, wy = _transform_local_pad(cx, cy, angle, comp_layer, lcx, lcy)
+
+                # Count paste FILLs overlapping THIS specific pad in footprint-local space
+                target_paste_lid = 7 if raw_lid == 1 else (8 if raw_lid == 2 else None)
+                rot_local = int(round(pad_angle)) % 180 == 90
+                pw_mil = (h_mm if rot_local else w_mm) / MIL_TO_MM
+                ph_mil = (w_mm if rot_local else h_mm) / MIL_TO_MM
+                px1, px2 = lcx - max(pw_mil / 2.0, 1.0), lcx + max(pw_mil / 2.0, 1.0)
+                py1, py2 = lcy - max(ph_mil / 2.0, 1.0), lcy + max(ph_mil / 2.0, 1.0)
+                ov_cnt = 0
+                for flid, fbbox in fills:
+                    if target_paste_lid is not None and flid != target_paste_lid:
+                        continue
+                    if fbbox is None:
+                        ov_cnt += 1
+                    elif not (fbbox[2] < px1 or px2 < fbbox[0] or fbbox[3] < py1 or py2 < fbbox[1]):
+                        ov_cnt += 1
+
                 pnum = str(pp.get("num") or "")
-                net = (
-                    pad_nets.get((rec.record_id, pnum, pad_rec.record_id))
-                    or pad_nets_by_num.get((rec.record_id, pnum))
-                    or str(pp.get("netName") or "")
-                )
-                top_exp = pp.get("topPasteExpansion", pp.get("pasteMaskExpansion"))
-                bot_exp = pp.get("bottomPasteExpansion")
-                placed_pads.append(
-                    PlacedPad(
-                        source_file=doc.source_file,
-                        record_id=pad_rec.record_id,
-                        pad_num=pnum,
-                        designator=designator,
-                        component_id=rec.record_id,
-                        footprint_uuid=fp_uuid,
-                        footprint_title=fp_title,
-                        net_name=net,
-                        layer_id=eff_lid,
-                        world_x_mil=wx,
-                        world_y_mil=wy,
-                        width_mm=w_mm,
-                        height_mm=h_mm,
-                        pad_type=ptype,
-                        has_real_hole=has_hole,
-                        top_paste_expansion=float(top_exp) if isinstance(top_exp, (int, float)) else None,
-                        bottom_paste_expansion=float(bot_exp) if isinstance(bot_exp, (int, float)) else None,
-                        is_free_pad=False,
-                        footprint_paste_fill_count=fill_cnt,
-                        raw_payload=pp,
-                    )
-                )
+                k_exact = (rec.record_id, pnum, pad_rec.record_id)
+                k_num = (rec.record_id, pnum)
+                if k_exact in pad_nets:
+                    net = pad_nets[k_exact]
+                elif k_num in pad_nets_by_num:
+                    net = pad_nets_by_num[k_num]
+                else:
+                    net = str(pp.get("netName") or "")
 
-        if not add_into_bom or "DNP" in value.upper():
+                cpad = PlacedPad(
+                    source_file=doc.source_file,
+                    record_id=pad_rec.record_id,
+                    pad_num=pnum,
+                    designator=designator,
+                    component_id=rec.record_id,
+                    footprint_uuid=fp_uuid,
+                    footprint_title=fp_title,
+                    net_name=net,
+                    layer_id=eff_lid,
+                    world_x_mil=wx,
+                    world_y_mil=wy,
+                    width_mm=w_mm,
+                    height_mm=h_mm,
+                    pad_type=ptype,
+                    has_real_hole=has_hole,
+                    top_paste_expansion=top_f,
+                    bottom_paste_expansion=bot_f,
+                    is_free_pad=False,
+                    footprint_paste_fill_count=fill_cnt,
+                    overlapping_paste_fill_count=ov_cnt,
+                    pad_angle=pad_angle,
+                    raw_payload=pp,
+                )
+                comp_pads.append(cpad)
+
+        inferred_pad_mount = _mark_concentric_tht_pads_and_infer_mount(comp_pads) if comp_pads else None
+        placed_pads.extend(comp_pads)
+
+        if not add_into_bom or re.search(r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", value.upper()):
             mount_type = "DNP"
-        elif fp_sub is not None:
-            mount_type = "THT" if comp_has_tht_pad else "SMD"
+        elif inferred_pad_mount is not None:
+            mount_type = inferred_pad_mount
         else:
             mount_type = _infer_mount_type_heuristic(footprint, designator, value, add_into_bom, merged)
 
@@ -919,7 +1279,6 @@ def _extract_pcb_entities(
             )
         )
 
-    # 5. Also capture free top-level PAD records inside the PCB sub-document
     for pad_rec in main.by_type("PAD"):
         pp = pad_rec.payload
         w_mm, h_mm, ptype = pad_dimensions_mm(pp)
@@ -935,9 +1294,9 @@ def _extract_pcb_entities(
                 footprint_uuid=None,
                 footprint_title="",
                 net_name=str(pp.get("netName") or "").strip(),
-                layer_id=int(pp.get("layerId") or 1),
-                world_x_mil=float(pp.get("centerX") or 0.0),
-                world_y_mil=float(pp.get("centerY") or 0.0),
+                layer_id=int(_safe_float(pp.get("layerId"), 1.0)) or 1,
+                world_x_mil=_safe_float(pp.get("centerX"), 0.0),
+                world_y_mil=_safe_float(pp.get("centerY"), 0.0),
                 width_mm=w_mm,
                 height_mm=h_mm,
                 pad_type=ptype,
@@ -946,6 +1305,8 @@ def _extract_pcb_entities(
                 bottom_paste_expansion=float(bot_exp) if isinstance(bot_exp, (int, float)) else None,
                 is_free_pad=True,
                 footprint_paste_fill_count=0,
+                overlapping_paste_fill_count=0,
+                pad_angle=_safe_float(pp.get("padAngle", pp.get("rotation")), 0.0),
                 raw_payload=pp,
             )
         )
@@ -956,14 +1317,17 @@ def _extract_pcb_entities(
 def _is_ignored_path(rel_parts: tuple[str, ...]) -> bool:
     for part in rel_parts[:-1]:
         low = part.lower()
-        if any(tok in low for tok in IGNORED_DIR_TOKENS):
+        if (
+            low in IGNORED_DIR_EXACT
+            or low.startswith(("backup_", "backups_"))
+            or low.endswith(("_backup", "_backups"))
+        ):
             return True
     return False
 
 
 def _discover_project_doc_files(root_dir: Path) -> list[Path]:
     """Discover active `.esch2`/`.epcb2`/`.epan2` files inside a project directory."""
-    # Prefer standard EasyEDA Pro `.eprj3` layout: `sch/` and `pcb/`
     preferred: list[Path] = []
     for sub in ("sch", "pcb", "panel"):
         sub_dir = root_dir / sub
@@ -976,7 +1340,6 @@ def _discover_project_doc_files(root_dir: Path) -> list[Path]:
     if preferred:
         return preferred
 
-    # Fallback: scan directory excluding backup/evidence folders
     found: list[Path] = []
     for f in sorted(root_dir.rglob("*")):
         if f.is_file() and f.suffix.lower() in SUPPORTED_DOC_SUFFIXES:

@@ -1,16 +1,18 @@
 """Gate 5A: Independent-copy whitelist deterministic auto-fix engine (EasyEDA Pro 4.1.140).
 
 Hard safety invariants:
-- NEVER modifies the user's original source project directory or file.
+- NEVER modifies or deletes the user's original source project directory or file
+  (checks full bidirectional containment between `src`, `out_root`, and `copy_target`).
 - Blocks binary `.epro2` archives from raw text append corruption.
-- Scopes every WAL edit strictly to its owning `DOCHEAD` sub-document (never appends
-  footprint-local `PAD` records at EOF into the `PCB` sub-document!).
-- Clones a dedicated no-paste `FOOTPRINT` UUID (keeping `META.title` identical to avoid
-  `ATTRMATCHCODE`) whenever a DNP/THT instance shares a footprint with populated SMD
-  siblings, preserving populated SMD solder paste 100%.
+- Scopes every WAL edit strictly to its owning `DOCHEAD` sub-document (`main_sd.line_end`
+  for `SCH_PAGE`/`PCB` edits, never blind EOF into trailing library sub-documents!).
+- Preserves populated SMD signal paste on hybrid SMD+THT connectors (e.g. USB-C), only
+  closing paste on DNP, pure THT, or concentric THT flange pads.
+- Clones a dedicated no-paste `FOOTPRINT` UUID idempotently (keeping `META.title`
+  identical to avoid `ATTRMATCHCODE`) whenever a DNP/THT instance shares a footprint
+  with populated SMD siblings, preserving populated SMD solder paste 100%.
 - Normalizes mutated `.esch2`/`.epcb2` files to Unix `LF` (`\\n`) with trailing newline
-  and monotonic `subdoc.max_ticket + 1`, emitting authentic `HEADER|||` tombstones and
-  never injecting non-schema fields like `pasteMaskEnabled`.
+  and monotonic `subdoc.max_ticket + 1`, emitting authentic `HEADER|||` tombstones.
 """
 
 from __future__ import annotations
@@ -18,14 +20,18 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import re
 import shutil
+import stat
+import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .cam_dfm_gate import PASTE_DISABLE_SENTINEL_MIL, POWER_NET_HINTS, _is_paste_disabled
+from .cam_dfm_gate import PASTE_DISABLE_SENTINEL_MIL, _is_paste_disabled, _is_power_pour_net
 from .models import AutofixAction, AutofixSummary
-from .sch_gate import PLACEHOLDER_MPNS
+from .sch_gate import group_components_by_part
 from .smt_filter import filter_cpl_to_smt_only
 from .wal_parser import (
     ComponentMeta,
@@ -33,6 +39,7 @@ from .wal_parser import (
     ProjectSnapshot,
     WalDocument,
     WalSubDocument,
+    _polygon_path_bbox_mil,
     compute_path_sha256,
     load_project,
     pad_dimensions_mm,
@@ -40,12 +47,25 @@ from .wal_parser import (
     resolve_eprj3_root,
 )
 
+FLOOD_GND_NETS = {"GND", "PGND", "DGND"}
+
+
+def _pad_requires_no_paste(pad: PlacedPad, comp: ComponentMeta | None) -> bool:
+    raw = pad.raw_payload
+    if bool(raw.get("isDnp") or raw.get("isPogo")):
+        return True
+    if pad.has_real_hole or pad.is_concentric_tht_pad:
+        return True
+    if comp is not None and (not comp.add_into_bom or comp.mount_type in {"DNP", "THT"}):
+        return True
+    return False
+
 
 def verify_functional_contract_preserved(
     before: ProjectSnapshot,
     after: ProjectSnapshot,
 ) -> None:
-    """Circuit-breaker invariant: autofix must NEVER alter component designators, coordinates, or pad-to-net bindings."""
+    """Circuit-breaker invariant: autofix must NEVER alter designators, coordinates, nets, tracks/vias, or populated SMD paste."""
     before_mal = int(before.summary.get("malformed_line_count", 0))
     after_mal = int(after.summary.get("malformed_line_count", 0))
     if after_mal > before_mal:
@@ -83,21 +103,48 @@ def verify_functional_contract_preserved(
     if coords_before != coords_after:
         raise RuntimeError("Autofix functional contract violated: PCB component coordinate/placement changed.")
 
-    pad_nets_before = {
-        (p.designator, p.pad_num, p.net_name)
+    pad_multiset_before = Counter(
+        (p.designator, p.pad_num, p.net_name, p.layer_id, p.has_real_hole)
         for p in before.placed_pads
         if not p.is_free_pad and p.designator
-    }
-    pad_nets_after = {
-        (p.designator, p.pad_num, p.net_name)
+    )
+    pad_multiset_after = Counter(
+        (p.designator, p.pad_num, p.net_name, p.layer_id, p.has_real_hole)
         for p in after.placed_pads
         if not p.is_free_pad and p.designator
-    }
-    if pad_nets_before != pad_nets_after:
-        diff = pad_nets_before.symmetric_difference(pad_nets_after)
+    )
+    if pad_multiset_before != pad_multiset_after:
         raise RuntimeError(
-            f"Autofix functional contract violated: component pad-to-net bindings changed ({sorted(diff)[:5]})."
+            "Autofix functional contract violated: component pad-to-net bindings or pad multiset changed."
         )
+
+    for key in ("via_count", "track_count", "pour_count"):
+        b_cnt = int(before.summary.get(key, 0))
+        a_cnt = int(after.summary.get(key, 0))
+        if a_cnt < b_cnt:
+            raise RuntimeError(f"Autofix functional contract violated: {key} decreased ({b_cnt} -> {a_cnt}).")
+
+    # Populated true-SMD pads that had open solder paste before autofix must STILL have open paste!
+    before_comp_map = {c.designator: c for c in before.authoritative_components() if c.designator}
+    after_pads_by_key = {
+        (p.designator, p.pad_num, p.record_id): p for p in after.placed_pads if not p.is_free_pad
+    }
+    for bp in before.placed_pads:
+        if bp.is_free_pad or bp.layer_id not in (1, 2):
+            continue
+        comp = before_comp_map.get(bp.designator)
+        if _pad_requires_no_paste(bp, comp):
+            continue
+        b_exp = bp.top_paste_expansion if bp.layer_id == 1 else bp.bottom_paste_expansion
+        if not _is_paste_disabled(b_exp):
+            ap = after_pads_by_key.get((bp.designator, bp.pad_num, bp.record_id))
+            if ap is None:
+                raise RuntimeError(f"Autofix functional contract violated: populated SMD pad {bp.designator}.{bp.pad_num} vanished.")
+            a_exp = ap.top_paste_expansion if ap.layer_id == 1 else ap.bottom_paste_expansion
+            if _is_paste_disabled(a_exp):
+                raise RuntimeError(
+                    f"Autofix functional contract violated: wiped solder paste on populated SMD pad {bp.designator}.{bp.pad_num}!"
+                )
 
 
 def _format_wal_line(header: dict[str, Any], payload: dict[str, Any] | None) -> str:
@@ -123,7 +170,6 @@ def _write_scoped_doc_edits(
     post_main = main_appends or []
 
     if not sub_map and not pre_main and not post_main:
-        # Still normalize CRLF -> LF if needed on touched copy? Only write if CRLF exists.
         raw_bytes = file_path.read_bytes()
         if b"\r\n" in raw_bytes:
             file_path.write_bytes(raw_bytes.replace(b"\r\n", b"\n"))
@@ -132,11 +178,18 @@ def _write_scoped_doc_edits(
     main_sd = doc.main_subdoc
     main_start_line = main_sd.line_start if main_sd is not None else (len(raw_lines) + 1)
 
-    # Map 1-based line_end -> lines to insert immediately after that line
     after_line: dict[int, list[str]] = defaultdict(list)
     for sd in doc.subdocs:
         if sd.doc_index in sub_map and sub_map[sd.doc_index]:
             after_line[sd.line_end].extend(sub_map[sd.doc_index])
+
+    # Scope main_appends strictly to main_sd.line_end so trailing library DOCHEADs are NEVER corrupted!
+    eof_appends: list[str] = []
+    if post_main:
+        if main_sd is not None and 1 <= main_sd.line_end <= len(raw_lines):
+            after_line[main_sd.line_end].extend(post_main)
+        else:
+            eof_appends.extend(post_main)
 
     before_line: dict[int, list[str]] = defaultdict(list)
     for blk in pre_main:
@@ -152,8 +205,8 @@ def _write_scoped_doc_edits(
 
     if main_start_line > len(raw_lines) and main_start_line in before_line:
         out_lines.extend(before_line[main_start_line])
-    if post_main:
-        out_lines.extend(post_main)
+    if eof_appends:
+        out_lines.extend(eof_appends)
 
     file_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8", newline="\n")
 
@@ -177,13 +230,7 @@ def _fix_bom_value_splits(
     sch_components: list[ComponentMeta],
 ) -> list[AutofixAction]:
     actions: list[AutofixAction] = []
-    groups: dict[str, list[ComponentMeta]] = defaultdict(list)
-    for comp in sch_components:
-        if not comp.add_into_bom or comp.mount_type == "DNP":
-            continue
-        key = (comp.supplier_part or comp.manufacturer_part).strip()
-        if key and key.upper() not in PLACEHOLDER_MPNS:
-            groups[key].append(comp)
+    groups = group_components_by_part(sch_components)
 
     doc_by_file = {d.source_file: d for d in sch_docs}
     lines_by_file: dict[str, list[str]] = defaultdict(list)
@@ -198,7 +245,8 @@ def _fix_bom_value_splits(
             continue
         canonical = _choose_canonical_value(members)
         for m in members:
-            if (m.value or "").strip() == canonical:
+            old_member_val = (m.value or "").strip()
+            if old_member_val == canonical:
                 continue
             doc = doc_by_file.get(m.source_file)
             if doc is None:
@@ -206,9 +254,9 @@ def _fix_bom_value_splits(
 
             attr_updated = False
             for rec in doc.by_type("ATTR"):
-                if str(rec.payload.get("parentId") or "") == m.record_id and str(
-                    rec.payload.get("key") or rec.payload.get("name") or ""
-                ) == "Value":
+                parent = str(rec.payload.get("parentId") or "")
+                akey = str(rec.payload.get("key") or rec.payload.get("name") or "")
+                if parent == m.record_id and akey == "Value":
                     new_header = copy.deepcopy(rec.header)
                     new_header["ticket"] = tickets_by_file[doc.source_file]
                     tickets_by_file[doc.source_file] += 1
@@ -229,7 +277,18 @@ def _fix_bom_value_splits(
                             after=canonical,
                         )
                     )
-                    break
+                elif (
+                    parent == m.record_id
+                    and akey == "Name"
+                    and str(rec.payload.get("value") or "").strip() == old_member_val
+                ):
+                    # Keep literal visible Name label consistent with unified Value
+                    nh_name = copy.deepcopy(rec.header)
+                    nh_name["ticket"] = tickets_by_file[doc.source_file]
+                    tickets_by_file[doc.source_file] += 1
+                    np_name = copy.deepcopy(rec.payload)
+                    np_name["value"] = canonical
+                    lines_by_file[doc.source_file].append(_format_wal_line(nh_name, np_name))
 
             for rec in doc.by_type("COMPONENT"):
                 if rec.record_id == m.record_id:
@@ -267,8 +326,13 @@ def _fix_bom_value_splits(
     return actions
 
 
-def _build_cloned_nopaste_footprint_block(fp_sub: WalSubDocument, new_uuid: str) -> list[str]:
-    """Clone an embedded `FOOTPRINT` sub-document with all paste apertures & layer 7/8 FILLs closed."""
+def _build_cloned_nopaste_footprint_block(
+    fp_sub: WalSubDocument,
+    new_uuid: str,
+    pad_ids_to_close: set[str] | None = None,
+    drop_all_paste_fills: bool = True,
+) -> list[str]:
+    """Clone an embedded `FOOTPRINT` sub-document closing target pads' paste & paste FILLs."""
     lines: list[str] = []
     ticket = 1
     head_payload = copy.deepcopy(fp_sub.head)
@@ -279,16 +343,43 @@ def _build_cloned_nopaste_footprint_block(fp_sub: WalSubDocument, new_uuid: str)
     for rec in fp_sub.records:
         rt = rec.record_type.upper()
         p = copy.deepcopy(rec.payload)
-        if rt in ("FILL", "POLY") and p.get("layerId") in (7, 8):
+        if drop_all_paste_fills and rt in ("FILL", "POLY") and p.get("layerId") in (7, 8):
             continue
-        if rt == "PAD":
+        if rt == "PAD" and (pad_ids_to_close is None or rec.record_id in pad_ids_to_close):
             p["topPasteExpansion"] = PASTE_DISABLE_SENTINEL_MIL
             p["bottomPasteExpansion"] = PASTE_DISABLE_SENTINEL_MIL
             p.pop("pasteMaskEnabled", None)
-        h = {"type": rec.record_type, "ticket": ticket, "id": rec.record_id}
+        h = copy.deepcopy(rec.header)
+        h["type"] = rec.record_type
+        h["ticket"] = ticket
         lines.append(_format_wal_line(h, p))
         ticket += 1
     return lines
+
+
+def _replace_uuid_preserving_shape(old_val: Any, new_uuid: str) -> Any:
+    if isinstance(old_val, dict):
+        upd = copy.deepcopy(old_val)
+        upd["uuid"] = new_uuid
+        return upd
+    if isinstance(old_val, str):
+        s = old_val.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                obj = json.loads(s)
+                if isinstance(obj, dict) and "uuid" in obj:
+                    obj["uuid"] = new_uuid
+                    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+            except json.JSONDecodeError:
+                pass
+    return new_uuid
+
+
+def _pour_bbox_area(rec: Any) -> float:
+    bbox = _polygon_path_bbox_mil(rec.payload.get("path"))
+    if bbox is None:
+        return 0.0
+    return max(0.0, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
 
 
 def _fix_pcb_document(
@@ -303,13 +394,10 @@ def _fix_pcb_document(
     main_lines: list[str] = []
 
     main_sd = doc.main_subdoc
-    main_ticket = (max(doc.max_ticket, main_sd.max_ticket if main_sd else 0) + 1)
+    main_ticket = max(doc.max_ticket, main_sd.max_ticket if main_sd else 0) + 1
     footprints = doc.subdocs_by_type("FOOTPRINT")
     sub_tickets: dict[int, int] = {sd.doc_index: sd.max_ticket + 1 for sd in doc.subdocs}
-
-    # Group PCB components using each footprint_uuid into populated-SMD vs THT/DNP
-    fp_populated_smd_users: dict[str, list[str]] = defaultdict(list)
-    fp_nopaste_users: dict[str, list[tuple[str, str]]] = defaultdict(list)  # (comp_record_id, designator)
+    emitted_clone_uuids: set[str] = set(footprints.keys())
 
     pcb_comp_records = {r.record_id: r for r in doc.by_type("COMPONENT")}
     pcb_fp_attrs: dict[str, Any] = {}
@@ -317,10 +405,18 @@ def _fix_pcb_document(
         if str(rec.payload.get("key") or "") == "Footprint":
             pcb_fp_attrs[str(rec.payload.get("parentId") or "")] = rec
 
-    pads_by_fp: dict[str, list[PlacedPad]] = defaultdict(list)
+    pads_by_comp: dict[str, list[PlacedPad]] = defaultdict(list)
     for pad in doc_placed_pads:
-        if not pad.is_free_pad and pad.footprint_uuid:
-            pads_by_fp[pad.footprint_uuid].append(pad)
+        if not pad.is_free_pad and pad.component_id:
+            pads_by_comp[pad.component_id].append(pad)
+
+    # Group users of each footprint_uuid:
+    # - populated_smd_users: instances that have >=1 SMD pad needing paste OPEN
+    # - full_nopaste_users: DNP or pure THT instances needing ALL pads & paste FILLs closed
+    # - partial_nopaste_users: hybrid SMD+THT instances needing ONLY specific hole/concentric pads closed
+    fp_populated_smd_users: dict[str, list[str]] = defaultdict(list)
+    fp_full_nopaste_users: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    fp_partial_nopaste_users: dict[str, list[tuple[str, str, set[str]]]] = defaultdict(list)
 
     seen_comp_fp: set[tuple[str, str]] = set()
     for pad in doc_placed_pads:
@@ -330,33 +426,60 @@ def _fix_pcb_document(
         if ck in seen_comp_fp:
             continue
         seen_comp_fp.add(ck)
+
         comp = comp_map.get(pad.designator)
-        is_dnp_or_tht = (
-            (comp is not None and (not comp.add_into_bom or comp.mount_type in {"DNP", "THT"}))
-            or any(p.has_real_hole for p in pads_by_fp[pad.footprint_uuid] if p.component_id == pad.component_id)
-        )
-        if is_dnp_or_tht:
-            fp_nopaste_users[pad.footprint_uuid].append((pad.component_id, pad.designator))
+        cpads = pads_by_comp[pad.component_id]
+        is_all_nopaste = comp is not None and (not comp.add_into_bom or comp.mount_type in {"DNP", "THT"})
+        if not is_all_nopaste and all(_pad_requires_no_paste(p, comp) for p in cpads):
+            is_all_nopaste = True
+
+        if is_all_nopaste:
+            fp_full_nopaste_users[pad.footprint_uuid].append((pad.component_id, pad.designator))
         else:
             fp_populated_smd_users[pad.footprint_uuid].append(pad.designator)
+            open_tht_pad_ids = {
+                p.record_id
+                for p in cpads
+                if p.layer_id in (1, 2)
+                and _pad_requires_no_paste(p, comp)
+                and (
+                    p.raw_payload.get("pasteMaskEnabled") is True
+                    or not _is_paste_disabled(
+                        p.top_paste_expansion if p.layer_id == 1 else p.bottom_paste_expansion
+                    )
+                )
+            }
+            if open_tht_pad_ids:
+                fp_partial_nopaste_users[pad.footprint_uuid].append(
+                    (pad.component_id, pad.designator, open_tht_pad_ids)
+                )
 
-    # 1A. Embedded FOOTPRINT paste fixes (cloning if shared with populated SMD siblings!)
-    for fp_uuid, targets in sorted(fp_nopaste_users.items()):
+    # 1A. Full no-paste DNP / pure-THT footprint fixes
+    for fp_uuid, targets in sorted(fp_full_nopaste_users.items()):
         fp_sub = footprints.get(fp_uuid)
         if fp_sub is None:
             continue
 
-        # Does this footprint actually have any open SMD-layer pad paste or layerId=7/8 paste FILL?
+        # Check whether any placed pad of these targets actually has open paste on its active layer,
+        # OR any footprint SMD-layer pad has open top/bottom paste (including pasteMaskEnabled=True), OR paste FILLs exist!
+        target_comp_ids = {cid for cid, _ in targets}
+        target_placed_open = any(
+            p.layer_id in (1, 2)
+            and (
+                p.raw_payload.get("pasteMaskEnabled") is True
+                or not _is_paste_disabled(p.top_paste_expansion if p.layer_id == 1 else p.bottom_paste_expansion)
+            )
+            for p in doc_placed_pads
+            if p.component_id in target_comp_ids
+        )
         open_smd_pads = [
             r
             for r in fp_sub.by_type("PAD")
             if int(r.payload.get("layerId") or 1) in (1, 2)
             and (
-                not _is_paste_disabled(r.payload.get("topPasteExpansion"))
-                or (
-                    r.payload.get("bottomPasteExpansion") is not None
-                    and not _is_paste_disabled(r.payload.get("bottomPasteExpansion"))
-                )
+                r.payload.get("pasteMaskEnabled") is True
+                or not _is_paste_disabled(r.payload.get("topPasteExpansion"))
+                or not _is_paste_disabled(r.payload.get("bottomPasteExpansion"))
             )
         ]
         paste_fills = [
@@ -364,13 +487,15 @@ def _fix_pcb_document(
             for r in fp_sub.by_type("FILL") + fp_sub.by_type("POLY")
             if r.payload.get("layerId") in (7, 8)
         ]
-        if not open_smd_pads and not paste_fills:
+        if not target_placed_open and not paste_fills:
             continue
 
         is_shared_with_smd = len(fp_populated_smd_users.get(fp_uuid, [])) > 0
         if is_shared_with_smd:
             new_uuid = hashlib.sha256(f"{fp_uuid}:nopaste".encode("utf-8")).hexdigest()[:16]
-            blocks_before_main.append(_build_cloned_nopaste_footprint_block(fp_sub, new_uuid))
+            if new_uuid not in emitted_clone_uuids:
+                emitted_clone_uuids.add(new_uuid)
+                blocks_before_main.append(_build_cloned_nopaste_footprint_block(fp_sub, new_uuid))
             for comp_id, des in targets:
                 if comp_id in pcb_fp_attrs:
                     arec = pcb_fp_attrs[comp_id]
@@ -378,16 +503,27 @@ def _fix_pcb_document(
                     nh["ticket"] = main_ticket
                     main_ticket += 1
                     np = copy.deepcopy(arec.payload)
-                    np["value"] = new_uuid
+                    np["value"] = _replace_uuid_preserving_shape(np.get("value"), new_uuid)
                     main_lines.append(_format_wal_line(nh, np))
-                elif comp_id in pcb_comp_records:
+                if comp_id in pcb_comp_records:
                     crec = pcb_comp_records[comp_id]
-                    nh = copy.deepcopy(crec.header)
-                    nh["ticket"] = main_ticket
-                    main_ticket += 1
-                    np = copy.deepcopy(crec.payload)
-                    np.setdefault("attrs", {})["Footprint"] = new_uuid
-                    main_lines.append(_format_wal_line(nh, np))
+                    cp = crec.payload
+                    need_comp_upd = (
+                        isinstance(cp.get("footprint"), str) and cp.get("footprint") == fp_uuid
+                    ) or (
+                        isinstance(cp.get("attrs"), dict) and "Footprint" in cp["attrs"]
+                    ) or (comp_id not in pcb_fp_attrs)
+                    if need_comp_upd:
+                        nh = copy.deepcopy(crec.header)
+                        nh["ticket"] = main_ticket
+                        main_ticket += 1
+                        np = copy.deepcopy(cp)
+                        if isinstance(np.get("footprint"), str) and np.get("footprint") == fp_uuid:
+                            np["footprint"] = new_uuid
+                        attrs = np.setdefault("attrs", {})
+                        if "Footprint" in attrs or comp_id not in pcb_fp_attrs:
+                            attrs["Footprint"] = _replace_uuid_preserving_shape(attrs.get("Footprint"), new_uuid)
+                        main_lines.append(_format_wal_line(nh, np))
 
                 actions.append(
                     AutofixAction(
@@ -405,8 +541,8 @@ def _fix_pcb_document(
                     )
                 )
         else:
-            # Unshared THT/DNP footprint: patch strictly inside fp_sub's own DOCHEAD scope!
             sd_idx = fp_sub.doc_index
+            sub_tickets[sd_idx] = max(sub_tickets.get(sd_idx, 1), fp_sub.max_ticket + 1)
             for pad_rec in open_smd_pads:
                 nh = copy.deepcopy(pad_rec.header)
                 nh["ticket"] = sub_tickets[sd_idx]
@@ -447,6 +583,44 @@ def _fix_pcb_document(
                     )
                 )
 
+    # 1A-bis. Hybrid SMD+THT connectors: close ONLY the THT/concentric pad(s) inside fp_sub, keeping SMD signal pads open!
+    for fp_uuid, h_targets in sorted(fp_partial_nopaste_users.items()):
+        fp_sub = footprints.get(fp_uuid)
+        if fp_sub is None:
+            continue
+        sd_idx = fp_sub.doc_index
+        sub_tickets[sd_idx] = max(sub_tickets.get(sd_idx, 1), fp_sub.max_ticket + 1)
+        pad_ids_union: set[str] = set()
+        des_list: list[str] = []
+        for _, des, pids in h_targets:
+            pad_ids_union.update(pids)
+            if des:
+                des_list.append(des)
+        for pad_rec in fp_sub.by_type("PAD"):
+            if pad_rec.record_id not in pad_ids_union:
+                continue
+            nh = copy.deepcopy(pad_rec.header)
+            nh["ticket"] = sub_tickets[sd_idx]
+            sub_tickets[sd_idx] += 1
+            np = copy.deepcopy(pad_rec.payload)
+            old_top = np.get("topPasteExpansion")
+            np["topPasteExpansion"] = PASTE_DISABLE_SENTINEL_MIL
+            np["bottomPasteExpansion"] = PASTE_DISABLE_SENTINEL_MIL
+            np.pop("pasteMaskEnabled", None)
+            subdoc_appends[sd_idx].append(_format_wal_line(nh, np))
+            actions.append(
+                AutofixAction(
+                    fix_id="FIX-PASTE-SENTINEL",
+                    rule_id="CAM-02",
+                    target_file=doc.source_file,
+                    record_id=pad_rec.record_id,
+                    designator=",".join(sorted(set(des_list))) or None,
+                    description=f"Closed solder paste on THT/concentric pad '{pad_rec.record_id}' of hybrid connector footprint '{fp_uuid}'.",
+                    before=old_top,
+                    after=PASTE_DISABLE_SENTINEL_MIL,
+                )
+            )
+
     # 1B. Free top-level PAD fixes inside main PCB sub-document (CAM-07 zombie + legacy free THT/DNP pads)
     for rec in doc.by_type("PAD"):
         p = rec.payload
@@ -477,16 +651,14 @@ def _fix_pcb_document(
         has_hole = pad_has_real_hole(p)
         is_tht_or_dnp = (
             has_hole
-            or des.upper().startswith(("PG", "JX"))
             or (comp is not None and (not comp.add_into_bom or comp.mount_type in {"THT", "DNP"}))
             or bool(p.get("isPogo") or p.get("isDnp"))
         )
         if layer_id in (1, 2) and is_tht_or_dnp:
             top_exp = p.get("topPasteExpansion", p.get("pasteMaskExpansion"))
             bot_exp = p.get("bottomPasteExpansion")
-            if p.get("pasteMaskEnabled") is True or not _is_paste_disabled(top_exp) or (
-                bot_exp is not None and not _is_paste_disabled(bot_exp)
-            ):
+            active_exp = top_exp if layer_id == 1 else bot_exp
+            if p.get("pasteMaskEnabled") is True or not _is_paste_disabled(active_exp):
                 upd_header = copy.deepcopy(rec.header)
                 upd_header["ticket"] = main_ticket
                 main_ticket += 1
@@ -503,7 +675,7 @@ def _fix_pcb_document(
                         record_id=rec.record_id,
                         designator=des or None,
                         description="Closed solder paste on free THT/pogo/DNP pad via -3937.008 mil sentinel.",
-                        before={"topPasteExpansion": top_exp},
+                        before={"topPasteExpansion": top_exp, "bottomPasteExpansion": bot_exp},
                         after={"topPasteExpansion": PASTE_DISABLE_SENTINEL_MIL},
                     )
                 )
@@ -543,18 +715,35 @@ def _fix_pcb_document(
     for rec in pours:
         pours_by_layer[rec.payload.get("layerId")].append(rec)
 
-    for layer_id, layer_pours in pours_by_layer.items():
-        # Compute desired order: non-GND pours get unique increasing orders first, GND flood pour gets highest order
+    for _layer_id, layer_pours in pours_by_layer.items():
         used_orders: set[int] = set()
-        non_gnd = [r for r in layer_pours if str(r.payload.get("netName") or r.payload.get("net") or "").upper() != "GND"]
-        gnd_pours = [r for r in layer_pours if str(r.payload.get("netName") or r.payload.get("net") or "").upper() == "GND"]
+        non_gnd = [
+            r
+            for r in layer_pours
+            if str(r.payload.get("netName") or r.payload.get("net") or "").strip().upper() not in FLOOD_GND_NETS
+        ]
+        # Sort GND/PGND pours by (bbox area, existing order) so the true whole-board flood pour sits last!
+        def _gnd_sort_key(r: Any) -> tuple[float, int]:
+            pl = r.payload
+            ok = "order" if "order" in pl else ("priority" if "priority" in pl else "pourPriority")
+            cur_o = int(pl.get(ok, 0)) if isinstance(pl.get(ok), (int, float)) else 0
+            return (_pour_bbox_area(r), cur_o)
 
-        max_non_gnd_ord = -1
+        gnd_pours = sorted(
+            (
+                r
+                for r in layer_pours
+                if str(r.payload.get("netName") or r.payload.get("net") or "").strip().upper() in FLOOD_GND_NETS
+            ),
+            key=_gnd_sort_key,
+        )
+
+        non_gnd_boxes: list[tuple[int, tuple[float, float, float, float] | None]] = []
         for rec in non_gnd + gnd_pours:
             p = rec.payload
             net = str(p.get("netName") or p.get("net") or "").strip()
             name = str(p.get("name") or rec.record_id)
-            is_power = any(tok in net.upper() or tok in name.upper() for tok in POWER_NET_HINTS)
+            is_power = _is_power_pour_net(net, name)
 
             upd_payload = copy.deepcopy(p)
             changed = False
@@ -577,14 +766,20 @@ def _fix_pcb_document(
             if ord_key is not None and isinstance(p.get(ord_key), (int, float)):
                 cur_ord = int(p[ord_key])
                 new_ord = cur_ord
-                if net.upper() != "GND":
+                pbbox = _polygon_path_bbox_mil(p.get("path"))
+                if net.upper() not in FLOOD_GND_NETS:
                     while new_ord in used_orders:
                         new_ord += 1
-                    max_non_gnd_ord = max(max_non_gnd_ord, new_ord)
+                    non_gnd_boxes.append((new_ord, pbbox))
                 else:
-                    # If this is the highest GND flood pour and a local pour sat above it, bump GND above max_non_gnd_ord
-                    if rec is gnd_pours[-1] and max_non_gnd_ord >= 0 and new_ord <= max_non_gnd_ord:
-                        new_ord = max_non_gnd_ord + 1
+                    # Any GND/PGND pour overlapping a non-GND power pour MUST have higher order than it
+                    overlapping_non_gnd = [
+                        ng_ord
+                        for ng_ord, ng_bbox in non_gnd_boxes
+                        if (pbbox is None or ng_bbox is None or not (pbbox[2] < ng_bbox[0] or ng_bbox[2] < pbbox[0] or pbbox[3] < ng_bbox[1] or ng_bbox[3] < pbbox[1]))
+                    ]
+                    if overlapping_non_gnd and new_ord <= max(overlapping_non_gnd):
+                        new_ord = max(overlapping_non_gnd) + 1
                     while new_ord in used_orders:
                         new_ord += 1
                 used_orders.add(new_ord)
@@ -651,6 +846,20 @@ def _fix_pcb_document(
     return actions
 
 
+def _paths_overlap(a: Path, b: Path) -> bool:
+    ra = a.resolve()
+    rb = b.resolve()
+    return ra == rb or rb in ra.parents or ra in rb.parents
+
+
+def _rmtree_force(target: Path) -> None:
+    def _handle_readonly(func: Any, p: str, _exc: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    shutil.rmtree(target, onerror=_handle_readonly)
+
+
 def apply_safe_autofix(
     source_path: str | Path,
     out_dir: str | Path,
@@ -662,32 +871,42 @@ def apply_safe_autofix(
     out_root = Path(out_dir).resolve()
     if not src_raw.exists():
         raise FileNotFoundError(f"Source path not found: {src_raw}")
-    if src_raw.is_file() and src_raw.suffix.lower() == ".epro2":
+    if src_raw.is_file() and (src_raw.suffix.lower() == ".epro2" or zipfile.is_zipfile(src_raw)):
         raise ValueError(
-            "Direct WAL autofix on binary .epro2 ZIP archives is blocked to prevent archive corruption; "
+            "Direct WAL autofix on binary .epro2/.zip archives is blocked to prevent archive corruption; "
             "export/convert to a .eprj3 folder project first."
         )
     src, _, _ = resolve_eprj3_root(src_raw)
+    copy_dir = out_root / "copy"
+    copy_target = copy_dir / src.name
 
-    if out_root == src or (src.is_dir() and src in out_root.parents):
+    if (
+        out_root == src
+        or (src.is_dir() and src in out_root.parents)
+        or _paths_overlap(src, copy_dir)
+        or _paths_overlap(src, copy_target)
+    ):
         raise ValueError(
-            f"Refusing to write autofix output inside source project directory ({src}). "
+            f"Refusing to write autofix output overlapping source project ({src} vs {copy_target}). "
             "Specify an independent output directory."
         )
 
     out_root.mkdir(parents=True, exist_ok=True)
     source_sha = compute_path_sha256(src)
 
-    copy_target = out_root / "copy" / src.name
     if copy_target.exists():
         if copy_target.is_dir():
-            shutil.rmtree(copy_target)
+            _rmtree_force(copy_target)
         else:
             copy_target.unlink()
     copy_target.parent.mkdir(parents=True, exist_ok=True)
 
     if src.is_dir():
-        shutil.copytree(src, copy_target)
+        shutil.copytree(
+            src,
+            copy_target,
+            ignore=shutil.ignore_patterns(".git", ".work", "__pycache__"),
+        )
     else:
         shutil.copy2(src, copy_target)
 
@@ -703,12 +922,15 @@ def apply_safe_autofix(
         doc_pads = [p for p in snapshot.placed_pads if p.source_file == pcb_doc.source_file]
         actions.extend(_fix_pcb_document(copy_target, pcb_doc, comp_map, doc_pads))
 
+    after_snapshot = load_project(copy_target)
+    verify_functional_contract_preserved(snapshot, after_snapshot)
+
     if cpl_path is not None:
         cpl_out = out_root / "CPL_SMT_ONLY.csv"
         cpl_xlsx_out = out_root / "CPL_SMT_ONLY.xlsx"
         smt_res, _ = filter_cpl_to_smt_only(
             cpl_path,
-            snapshot=snapshot,
+            snapshot=after_snapshot,
             output_csv=cpl_out,
             output_xlsx=cpl_xlsx_out,
             bom_path=bom_path,
@@ -729,9 +951,6 @@ def apply_safe_autofix(
                     after=len(smt_res.smt_only_rows),
                 )
             )
-
-    after_snapshot = load_project(copy_target)
-    verify_functional_contract_preserved(snapshot, after_snapshot)
 
     copy_after_sha = compute_path_sha256(copy_target)
     return AutofixSummary(
