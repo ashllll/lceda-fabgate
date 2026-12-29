@@ -139,7 +139,9 @@ jobs:
                   expected_rc=1,
               )
               assert c3["release_verdict"] == "RELEASE_BLOCKED"
-              assert c3["autofix"]["fixed_p0_delta"] == 12
+              assert c3["autofix"]["before_p0_count"] == 27
+              assert c3["total_p0_findings"] == 12
+              assert c3["autofix"]["fixed_p0_delta"] == 15
               rules = {f["rule_id"] for g in c3["gates"] for f in g["findings"] if f["severity"] == "P0"}
               assert {"DOC-01", "MECH-01", "FW-USB-PIN-01", "FW-I2C-ADDR-01", "FW-PIN-01"}.issubset(rules)
 

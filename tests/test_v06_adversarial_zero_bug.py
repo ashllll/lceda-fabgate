@@ -738,16 +738,23 @@ def test_detector_ranking_doctor_connected_cli_ratlines_object_and_case3_real_41
         cands = _candidate_paths()
         assert all(p.is_absolute() and not str(p).endswith(str(rel_prog / "lceda-pro.exe")) for _, _, p, _ in cands)
 
-    # 2. Valid 4.1.140 off-PATH must outrank outdated 4.1.50 on-PATH
-    old_exe = tmp_path / "old_lceda.exe"
-    new_exe = tmp_path / "new_lceda.exe"
+    # 2. Valid 4.1.140 off-PATH must outrank outdated 4.1.50 on-PATH.
+    # Place executables under a parent directory containing "old" (mirroring
+    # macOS /private/var/folders/...) so fragile full-path substring checks fail.
+    cand_dir = tmp_path / "folders"
+    cand_dir.mkdir()
+    old_exe = cand_dir / "old_lceda.exe"
+    new_exe = cand_dir / "new_lceda.exe"
     old_exe.write_bytes(b"MZ")
     new_exe.write_bytes(b"MZ")
 
     def _mock_run(exe: str, args: list[str], timeout: int = 20) -> tuple[int, str, str]:
-        if "old" in exe:
+        exe_path = Path(exe).resolve()
+        if exe_path == old_exe.resolve():
             return 0, "JLCEDA Pro 4.1.50\nUsage: doctor", ""
-        return 0, "JLCEDA Pro 4.1.140\nUsage: doctor", ""
+        if exe_path == new_exe.resolve():
+            return 0, "JLCEDA Pro 4.1.140\nUsage: doctor", ""
+        raise AssertionError(f"Unexpected executable invoked: {exe}")
 
     with patch(
         "lceda_fabgate.eda_detector._candidate_paths",
