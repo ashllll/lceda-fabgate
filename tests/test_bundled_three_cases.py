@@ -69,8 +69,10 @@ def test_bundled_case3_anomaly_injection_blocks_non_whitelist_risks(tmp_path: Pa
         deviations_path=c3 / "deviations.json",
         probe_eda=False,
     )
+    assert before.total_p0_findings == 23
+    assert after.total_p0_findings == 8
     assert after.autofix is not None
-    assert after.autofix.fixed_p0_delta >= 9
+    assert after.autofix.fixed_p0_delta == 15
     # Fake PDF, Z-axis H=8.5mm open circuit (MECH-01), $2N101, U2 EP, and stackup MUST remain blocked!
     assert after.release_verdict == "RELEASE_BLOCKED"
     remaining_rules = {f.rule_id for g in after.gates for f in g.findings}
