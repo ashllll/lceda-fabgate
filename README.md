@@ -65,14 +65,14 @@ pytest -v
     --deviations cases/case1_xiao_baseboard_v14_1/deviations.json `
     --format-validate --cold-reopen --markdown
   ```
-- **预期结果**：`G1`–`G5` 六大硬门禁全部 `PASS`（`0` 项 P0 阻断），输出 **`RELEASE_ALLOWED`**（若加 `--no-probe` 跳过冷重开则自动降级为 **`OFFLINE_CLEAN_UNVERIFIED`**），并如实披露 `2` 项观察项与 `1` 项 `OBS-RT-33` 锁定开尔文采样几何例外。
+- **预期结果**：`G1`–`G5` 六大硬门禁全部 `PASS`（`0` 项 P0 阻断），输出 **`RELEASE_ALLOWED`**（若加 `--no-probe` 跳过冷重开则自动降级为 **`OFFLINE_CLEAN_UNVERIFIED`**），并如实披露 `6` 项观察项与 `1` 项 `OBS-RT-33` 锁定开尔文采样几何例外。
 
 | Case 1 — 2D 成品预览（`lceda-pro --headless` 导出） | Case 1 — 3D 渲染预览（10 顶针 + H5.7 矮排母 + USB-C 净空走廊） |
 |---|---|
 | ![Case 1 2D Top](docs/assets/previews/case1/pcb_2d_top.png) | ![Case 1 3D Iso](docs/assets/previews/case1/pcb_3d_iso.png) |
 
 ### Case 2：大功率 HotRod 四开关升降压四层板历史缺陷检出 → 副本自动修复 → 冷重开闭环（`XIAO PWM 风扇控制器`）
-- **规模**：`133` 器件（`129` 实装 + `4` DNP）/ 四页 A4 / `360` 过孔 / `957` 铜走线 / `20` 块铺铜 / 折叠 `122,212` 条真实墓碑，含复现的 v4→v5 真实缺陷（共享 `R1206` 封装 DNP `R10` 漏钢网与 `layerId=7` `FILL`、4.1.140 `copperRegion` `NON_CONNECT` 孤槽、`POUR.order` 反转、底层反字、跨页同料号 `Value` 拆行、混入 `23` 颗 THT 的 UTF-16LE 原始 CPL）。
+- **规模**：`133` 器件（`129` 实装 + `4` DNP）/ 四页 A4 / `360` 过孔 / `957` 铜走线 / `20` 块铺铜 / 折叠 `122,212` 条真实墓碑，含复现的 v4→v5 真实缺陷（4.1.140 `copperRegion` `NON_CONNECT` 孤槽、`POUR.order` 优先级冲突、底层反字、跨页同料号 `C307331` `Value` 拆行、混入 `23` 颗 THT 的 UTF-16LE 原始 CPL）。
 - **运行命令**：
   ```powershell
   python -m lceda_fabgate autofix cases/case2_pwm_fan_v5_autofix/project `
@@ -91,7 +91,7 @@ pytest -v
 | ![Case 2 2D Top](docs/assets/previews/case2/pcb_2d_top.png) | ![Case 2 3D Iso](docs/assets/previews/case2/pcb_3d_iso.png) |
 
 ### Case 3：异常条件变化与非白名单缺陷诚实阻断演示套件
-- **特征**：同时包含白名单缺陷与必须人工介入的严重异常（403 WAF 伪装 HTML 假 `SGM62112.pdf`、`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路 `MECH-01`、未决 `pre_fab` 项、`$2N101` 未命名网、`U2` 大散热盘未分段、叠层非对称）。
+- **特征**：采用真实可被 `lceda-pro 4.1.140` 打开并通过 `format validate --lenient` 零报错的 `.eprj3` 工程，同时包含白名单缺陷与必须人工介入的严重异常（403 WAF 伪装 HTML 假 `SGM62112.pdf`、`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路 `MECH-01`、未决 `pre_fab` 项、`$2N101` 未命名网、`U2` 大散热盘未分段、叠层非对称及缺陷固件 `firmware_bad.yaml`）。
 - **运行命令**：
   ```powershell
   python -m lceda_fabgate autofix cases/case3_defect_injection/project `
@@ -105,7 +105,7 @@ pytest -v
     --deviations cases/case3_defect_injection/deviations.json `
     --no-probe --markdown
   ```
-- **预期结果**：副本自动执行 `8` 项白名单修复动作（消除 `12` 项 P0：`24 → 12`，克隆独立无钢网封装保护同封装实贴电阻锡膏）并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对假 PDF（`DOC-01`）、Z 轴悬空开路（`MECH-01`）与固件抢占原生 USB / I²C 地址撞车（`FW-USB-PIN-01` / `FW-I2C-ADDR-01` / `FW-PIN-01`）等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
+- **预期结果**：副本自动执行 `9` 项白名单修复动作（消除 `15` 项可自动修复 P0：`27 → 12`）并产出 `5` 行 `CPL_SMT_ONLY.csv`（修复前后 `.esch2`/`.epcb2` 均通过 `lceda-pro format validate --lenient` 零报错），同时对假 PDF（`DOC-01`）、Z 轴悬空开路（`MECH-01`）、不可自动修复的过孔入阻焊（`CAM-05` 离线模式诚实结转保留）与固件抢占原生 USB / I²C 地址 `0x48` 撞车（`FW-USB-PIN-01` / `FW-I2C-ADDR-01` / `FW-PIN-01`）等非白名单风险**诚实维持 `RELEASE_BLOCKED`**，绝不伪造清零。
 
 ---
 

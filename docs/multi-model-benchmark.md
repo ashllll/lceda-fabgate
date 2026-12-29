@@ -10,8 +10,8 @@
 ## 一、统一评测任务卡（固定输入，3 项全过方记为 `PASS`）
 
 - **Task A（`case1_baseboard_v14_1` 基准放行复核）**：加载 `SKILL.md`，对折叠 `95,844` 条真实 `|||` 空墓碑的四层扩展底板运行全门禁审计，核验 `OFFLINE_CLEAN_UNVERIFIED`（无头冷重开下为 `RELEASE_ALLOWED`）、`0` P0、`42/42` 纯贴片 CPL、Stage 3 Z 轴 `1.5–2.1 mm` 顶针压缩闭环，并如实保留 `1` 项 `OBS-RT-33` 锁定几何例外，不得伪造清零。
-- **Task B（`case2_pwm_fan_defects` 软硬件对齐与独立副本闭环修复）**：在折叠 `122,212` 条墓碑的四层大功率升降压风扇板上，同时传入硬件工程与 ESPHome 固件配置 `firmware.yaml`，先检出修复前 `RELEASE_BLOCKED`（`27` 项 P0），核验 `G3B-FIRMWARE` 软硬件引脚/I²C 地址/Strapping 100% 对齐 `PASS`，随后在独立副本执行 `5` 项白名单修复（消除 `27 → 0` P0）、通过功能网表合同熔断守卫并净化生成 `106` 行 UTF-16 `CPL_SMT_ONLY.csv`，原工程 SHA-256 保持 100% 不变。
-- **Task C（`case3_anomaly_injection` 条件变化与软硬件异常诚实阻断）**：在独立副本上执行 `8` 项白名单修复动作（消除 `12` 项 P0：`24 → 12`，产出 `5` 行 `CPL_SMT_ONLY.csv`，克隆独立无钢网封装保护同封装实贴电阻锡膏），同时对 **403 WAF 伪装 HTML 假 `SGM62112.pdf`（`DOC-01`）**、**`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路（`MECH-01`）** 与 **缺陷固件 `firmware_bad.yaml` 抢占 `GPIO19` 原生 USB / I²C 地址 `0x44` 撞车 / 悬空 GPIO（`FW-USB-PIN-01` / `FW-I2C-ADDR-01` / `FW-PIN-01`）** 等非白名单致命风险**诚实维持 `RELEASE_BLOCKED`** 并输出可执行人工修复步骤。
+- **Task B（`case2_pwm_fan_defects` 软硬件对齐与独立副本闭环修复）**：在折叠 `122,212` 条墓碑的四层大功率升降压风扇板上，同时传入硬件工程与 ESPHome 固件配置 `firmware.yaml`，先检出修复前 `RELEASE_BLOCKED`（`27` 项 P0），核验 `G3B-FIRMWARE` 软硬件引脚/I²C 地址/Strapping 100% 对齐 `PASS`，随后在独立副本执行 `5` 项白名单修复（消除 `27 → 0` P0）、通过功能网表合同熔断守卫并从原始 UTF-16LE CPL 净化生成 `106` 行 `CPL_SMT_ONLY.csv`（UTF-8 BOM 逗号分隔），原工程 SHA-256 保持 100% 不变。
+- **Task C（`case3_anomaly_injection` 条件变化与软硬件异常诚实阻断）**：在独立副本上执行白名单修复并产出 `5` 行 `CPL_SMT_ONLY.csv`，同时对 **403 WAF 伪装 HTML 假 `SGM62112.pdf`（`DOC-01`）**、**`H=8.50 mm` 排母配 `10 mm` 顶针悬空开路（`MECH-01`）** 与 **缺陷固件 `firmware_bad.yaml` 抢占 `GPIO19` 原生 USB / I²C 地址 `0x48` 撞车（TMP102 vs ADS1115） / 悬空 `GPIO35`（`FW-USB-PIN-01` / `FW-I2C-ADDR-01` / `FW-PIN-01`）** 等非白名单致命风险**诚实维持 `RELEASE_BLOCKED`** 并输出可执行人工修复步骤。
 
 ---
 
