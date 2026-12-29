@@ -1,11 +1,11 @@
 """Zero-dependency multi-vendor LLM adapter for Stage 3 zero-trust hardware review.
 
-Supports 13+ global model vendors across 4 native wire protocols using Python stdlib
+Supports 14 global model vendors across 4 native wire protocols using Python stdlib
 `urllib.request` only (no mandatory third-party SDKs):
 - `openai_compat`: OpenAI, DeepSeek, Moonshot/Kimi, Alibaba Qwen, Zhipu GLM,
   MiniMax, ByteDance Doubao, xAI Grok, Mistral, StepFun, 01.AI, OpenRouter, vLLM
 - `anthropic`: Anthropic Claude (`/v1/messages`)
-- `gemini`: Google Gemini (`generateContent`)
+- `gemini`: Google Gemini (`generateContent`, authenticating via `x-goog-api-key` header)
 - `ollama`: Local open-weight models (`/api/chat`, e.g. Llama/Qwen/DeepSeek/Gemma)
 """
 
@@ -26,6 +26,7 @@ from .models import Finding, GateResult, LlmReviewRecord
 from .wal_parser import ProjectSnapshot
 
 WireProtocol = Literal["openai_compat", "anthropic", "gemini", "ollama"]
+NO_TEMP_MODEL_PREFIXES = ("o1", "o3", "o4")
 
 
 @dataclass(frozen=True)
@@ -237,21 +238,60 @@ def build_stage3_prompt(
     return prompt
 
 
+_STAGE3_SCHEMA_KEYS = {"summary", "verdict_recommendation", "findings", "unverified_risks"}
+
+
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse JSON from LLM text, stripping `<think>...</think>` blocks and markdown fences."""
+    """Parse Stage-3 schema JSON object from LLM text safely (never hijacked by prose `{...}`)."""
     cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
-    if fence:
-        cleaned = fence.group(1).strip()
-    else:
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end > start:
-            cleaned = cleaned[start : end + 1]
-    parsed = json.loads(cleaned)
-    if not isinstance(parsed, dict):
-        raise ValueError("LLM response root is not a JSON object")
-    return parsed
+
+    # 1. Collect valid JSON dicts from fenced code blocks, preferring the last schema-matching object
+    fenced_candidates: list[dict[str, Any]] = []
+    for m in re.finditer(r"```(?:json)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE):
+        block = m.group(1).strip()
+        if block.startswith("{"):
+            try:
+                parsed = json.loads(block)
+                if isinstance(parsed, dict):
+                    fenced_candidates.append(parsed)
+            except json.JSONDecodeError:
+                continue
+    schema_fenced = [c for c in fenced_candidates if _STAGE3_SCHEMA_KEYS & set(c.keys())]
+    if schema_fenced:
+        return schema_fenced[-1]
+
+    # 2. Scan all balanced JSON objects via JSONDecoder.raw_decode, preferring the last schema-matching object
+    decoder = json.JSONDecoder()
+    all_candidates: list[dict[str, Any]] = []
+    idx = 0
+    while True:
+        brace = cleaned.find("{", idx)
+        if brace == -1:
+            break
+        try:
+            parsed, end_off = decoder.raw_decode(cleaned[brace:])
+            if isinstance(parsed, dict):
+                all_candidates.append(parsed)
+                idx = brace + max(end_off, 1)
+                continue
+        except json.JSONDecodeError:
+            pass
+        idx = brace + 1
+
+    schema_matches = [c for c in all_candidates if _STAGE3_SCHEMA_KEYS & set(c.keys())]
+    if schema_matches:
+        return schema_matches[-1]
+
+    raise ValueError(
+        "LLM response did not contain a valid Stage-3 JSON object with required schema keys "
+        "(expected at least one of: summary, verdict_recommendation, findings, unverified_risks)."
+    )
+
+
+def _redact_secret(text: str, secret: str | None) -> str:
+    if not secret or len(secret) < 4:
+        return text
+    return text.replace(secret, "***REDACTED***")
 
 
 def _default_http_post(
@@ -288,14 +328,22 @@ def _dispatch_protocol(
         }
         body: dict[str, Any] = {
             "model": model,
-            "temperature": temperature,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        model_low = model.strip().lower().rsplit("/", 1)[-1]
+        if not model_low.startswith(NO_TEMP_MODEL_PREFIXES):
+            body["temperature"] = temperature
         resp = http_post(base_url, headers, body, timeout)
-        content = resp["choices"][0]["message"]["content"]
+        choices = resp.get("choices")
+        if not isinstance(choices, list) or not choices:
+            base_resp = resp.get("base_resp")
+            if isinstance(base_resp, dict) and base_resp.get("status_msg"):
+                raise RuntimeError(f"Vendor API error ({base_resp.get('status_code')}): {base_resp.get('status_msg')}")
+            raise RuntimeError(f"OpenAI-compatible response missing choices: {str(resp)[:240]}")
+        content = (choices[0].get("message") or {}).get("content") or ""
         usage = resp.get("usage") or {}
         return str(content), usage.get("prompt_tokens"), usage.get("completion_tokens")
 
@@ -307,22 +355,27 @@ def _dispatch_protocol(
         }
         body = {
             "model": model,
-            "max_tokens": 2048,
+            "max_tokens": 4096,
             "temperature": temperature,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
         resp = http_post(base_url, headers, body, timeout)
         blocks = resp.get("content") or []
-        text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict))
+        text = "\n".join(
+            b.get("text", "")
+            for b in blocks
+            if isinstance(b, dict) and b.get("type", "text") == "text"
+        )
         usage = resp.get("usage") or {}
         return text, usage.get("input_tokens"), usage.get("output_tokens")
 
     if protocol == "gemini":
         url = base_url.format(model=model)
-        sep = "&" if "?" in url else "?"
-        url_with_key = f"{url}{sep}key={api_key}"
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": str(api_key),
+        }
         body = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -331,9 +384,21 @@ def _dispatch_protocol(
                 "responseMimeType": "application/json",
             },
         }
-        resp = http_post(url_with_key, headers, body, timeout)
-        parts = resp["candidates"][0]["content"]["parts"]
-        text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        resp = http_post(url, headers, body, timeout)
+        candidates = resp.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise RuntimeError(f"Gemini response returned no candidates: {str(resp)[:240]}")
+        cand0 = candidates[0] if isinstance(candidates[0], dict) else {}
+        content_obj = cand0.get("content")
+        if not isinstance(content_obj, dict) or not isinstance(content_obj.get("parts"), list):
+            raise RuntimeError(f"Gemini candidate blocked or empty (finishReason={cand0.get('finishReason')})")
+        # Skip Gemini 2.5 thinking blocks (`"thought": True`) so thought text never corrupts JSON!
+        parts = content_obj["parts"]
+        text = "\n".join(
+            str(p.get("text", ""))
+            for p in parts
+            if isinstance(p, dict) and not p.get("thought")
+        )
         usage = resp.get("usageMetadata") or {}
         return text, usage.get("promptTokenCount"), usage.get("candidatesTokenCount")
 
@@ -387,6 +452,9 @@ def run_llm_stage3_review(
             http_post=post_fn,
         )
         parsed = _extract_json_object(raw_text)
+        raw_findings = parsed.get("findings", [])
+        if raw_findings is not None and not isinstance(raw_findings, list):
+            raise ValueError("LLM JSON 'findings' field must be a list")
     except Exception as exc:  # noqa: BLE001
         latency_ms = int((time.monotonic() - t0) * 1000)
         return [], LlmReviewRecord(
@@ -395,7 +463,7 @@ def run_llm_stage3_review(
             protocol=protocol,
             status="ERROR",
             latency_ms=latency_ms,
-            error=str(exc),
+            error=_redact_secret(str(exc), api_key),
         )
 
     latency_ms = int((time.monotonic() - t0) * 1000)
@@ -424,6 +492,42 @@ def run_llm_stage3_review(
                 },
             )
         )
+
+    verdict_rec = str(parsed.get("verdict_recommendation") or "").strip().upper()
+    if verdict_rec == "BLOCK" and not any(f.severity == "P0" for f in findings):
+        findings.append(
+            Finding(
+                rule_id="LLM-BLOCK-01",
+                severity="P0",
+                category="llm_elec_mech",
+                message=str(parsed.get("summary") or "LLM Stage 3 review returned verdict_recommendation=BLOCK."),
+                evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+            )
+        )
+    elif verdict_rec == "NEEDS_VERIFICATION" and not any(f.severity in {"P0", "P1"} for f in findings):
+        findings.append(
+            Finding(
+                rule_id="LLM-VERIFY-01",
+                severity="P1",
+                category="llm_unverified_risk",
+                message=str(
+                    parsed.get("summary") or "LLM Stage 3 review returned verdict_recommendation=NEEDS_VERIFICATION."
+                ),
+                evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+            )
+        )
+
+    for risk in parsed.get("unverified_risks") or []:
+        if isinstance(risk, str) and risk.strip():
+            findings.append(
+                Finding(
+                    rule_id="LLM-RISK-01",
+                    severity="P1",
+                    category="llm_unverified_risk",
+                    message=risk.strip(),
+                    evidence={"vendor": vendor, "model": model},
+                )
+            )
 
     record = LlmReviewRecord(
         vendor=vendor,

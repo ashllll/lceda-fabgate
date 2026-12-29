@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -21,7 +22,9 @@ from .pipeline import load_deviations_file, run_audit, run_autofix_pipeline
 from .reporting import render_markdown_report, write_reports
 from .sch_gate import run_schematic_gate
 from .smt_filter import filter_cpl_to_smt_only
-from .wal_parser import SUPPORTED_DOC_SUFFIXES, load_project, resolve_eprj3_root
+from .wal_parser import SUPPORTED_DOC_SUFFIXES, _discover_project_doc_files, load_project, resolve_eprj3_root
+
+GERBER_EXTS = {".GTP", ".GBP", ".GTS", ".GBS", ".GTL", ".GBL", ".GKO", ".GTO", ".GBO", ".DRL", ".XLN", ".GBR"}
 
 
 def _ensure_utf8_stdio() -> None:
@@ -49,6 +52,18 @@ def _build_llm_config(args: argparse.Namespace) -> LlmConfig | None:
         base_url=getattr(args, "base_url", None),
         api_key=getattr(args, "api_key", None),
     )
+
+
+def _is_gerber_zip(path: Path) -> bool:
+    if not (path.is_file() and zipfile.is_zipfile(path)):
+        return False
+    if path.suffix.lower() == ".epro2":
+        return False
+    with zipfile.ZipFile(path, "r") as zf:
+        names = zf.namelist()
+        has_eda = any(Path(n).suffix.lower() in SUPPORTED_DOC_SUFFIXES for n in names)
+        has_gerber = any(Path(n).suffix.upper() in GERBER_EXTS for n in names)
+        return has_gerber and not has_eda
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sch = sub.add_parser("check-sch", help="Run schematic hygiene ($xN*, SCH-LB-11 BOM split, collisions)")
     p_sch.add_argument("project", help="Path to EasyEDA Pro project or .esch2 file")
     p_sch.add_argument("--sch-png-dir", help="Optional exported schematic sheet PNG folder for mtime freshness check")
+    p_sch.add_argument("--allow-pcb-auto-nets", action="store_true", help="Report PCB-only $xN* internal nets as observations")
     p_sch.add_argument("--format-validate", action="store_true", help="Invoke official `lceda-pro format validate --lenient`")
 
     # Stage 3: Electrical & mechanical zero-trust gate (+ optional multi-vendor LLM)
@@ -100,8 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Stage 4A: CAM DFM gate
     p_cam = sub.add_parser("check-cam", help="Run CAM strict DFM & 4.1.140 engine audit")
-    p_cam.add_argument("target", help="Path to EasyEDA Pro project/PCB file OR Gerber directory")
-    p_cam.add_argument("--gerber-dir", help="Optional Gerber/Excellon directory when target is a project")
+    p_cam.add_argument("target", help="Path to EasyEDA Pro project/PCB file OR Gerber directory/ZIP")
+    p_cam.add_argument("--gerber-dir", help="Optional Gerber/Excellon directory or ZIP when target is a project")
     p_cam.add_argument("--deviations", help="Optional JSON file of documented physical deviations")
 
     # Stage 4B: Pure-SMT CPL filter
@@ -152,6 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--firmware", help="Optional ESPHome YAML / C header / JSON pinmap for hardware-firmware parity")
     p_fix.add_argument("--sch-png-dir", help="Optional exported schematic sheet PNG folder for mtime freshness check")
     p_fix.add_argument("--deviations", help="Optional deviations JSON")
+    p_fix.add_argument("--vendor", help="Optional LLM vendor for Stage 3 hybrid review on fixed copy")
+    p_fix.add_argument("--model", help="Optional LLM model override")
+    p_fix.add_argument("--base-url", help="Optional custom LLM API endpoint")
+    p_fix.add_argument("--protocol", choices=["openai_compat", "anthropic", "gemini", "ollama"])
+    p_fix.add_argument("--api-key", help="Optional LLM API key")
     p_fix.add_argument("--markdown", action="store_true", help="Print Markdown report to stdout")
     p_fix.add_argument("--no-probe", action="store_true", help="Skip desktop EDA CLI detection")
     p_fix.add_argument("--format-validate", action="store_true", help="Run official `lceda-pro format validate --lenient`")
@@ -215,17 +236,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for d in snap.documents
             ],
         }
+        fv_ok = True
         if args.format_validate:
             runner = EdaCliRunner()
             root, _, _ = resolve_eprj3_root(args.project)
             files = (
                 [root]
                 if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES
-                else sorted(f for f in root.rglob("*") if f.is_file() and f.suffix.lower() in SUPPORTED_DOC_SUFFIXES)
+                else (_discover_project_doc_files(root) if root.is_dir() else [])
             )
-            payload["format_validate"] = [runner.format_validate(f, lenient=True) for f in files] if runner.available else []
+            if not runner.available or not files:
+                payload["format_validate"] = []
+                fv_ok = False
+            else:
+                fv_res = [runner.format_validate(f, lenient=True) for f in files]
+                payload["format_validate"] = fv_res
+                fv_ok = all(bool(r.get("ok")) for r in fv_res)
         _print_json(payload)
-        return 0
+        return 0 if fv_ok else 1
 
     if args.command == "check-docs":
         snap = load_project(args.project)
@@ -241,18 +269,39 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "check-sch":
         snap = load_project(args.project)
-        fv = []
+        fv: list[dict[str, Any]] | None = None
         if args.format_validate:
             runner = EdaCliRunner()
             root, _, _ = resolve_eprj3_root(args.project)
-            if runner.available:
+            if not runner.available:
+                fv = [{"file": str(root).replace("\\", "/"), "ok": False, "error_count": 1, "error": "CLI unavailable"}]
+            else:
                 files = (
                     [root]
-                    if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES
-                    else sorted(f for f in root.rglob("*") if f.is_file() and f.suffix.lower() == ".esch2")
+                    if root.is_file() and root.suffix.lower() == ".esch2"
+                    else (
+                        [f for f in _discover_project_doc_files(root) if f.suffix.lower() == ".esch2"]
+                        if root.is_dir()
+                        else []
+                    )
                 )
-                fv = [runner.format_validate(f, lenient=True) for f in files]
-        gate = run_schematic_gate(snap, format_validate_results=fv, sch_png_dir=args.sch_png_dir)
+                if not files:
+                    fv = [
+                        {
+                            "file": str(root).replace("\\", "/"),
+                            "ok": False,
+                            "error_count": 1,
+                            "error": "No .esch2 files available for official format validate (extract .epro2 archive first).",
+                        }
+                    ]
+                else:
+                    fv = [runner.format_validate(f, lenient=True) for f in files]
+        gate = run_schematic_gate(
+            snap,
+            format_validate_results=fv,
+            allow_pcb_auto_nets=args.allow_pcb_auto_nets,
+            sch_png_dir=args.sch_png_dir,
+        )
         _print_json(gate.to_dict())
         return 0 if gate.status == "PASS" else 1
 
@@ -269,7 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             llm_record=llm_rec,
         )
         _print_json({"gate": gate.to_dict(), "llm_review": llm_rec.to_dict() if llm_rec else None})
-        return 0 if gate.status == "PASS" else 1
+        return 0 if (gate.status == "PASS" and (llm_rec is None or llm_rec.status == "OK")) else 1
 
     if args.command == "check-firmware":
         snap = load_project(args.project)
@@ -279,10 +328,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "check-cam":
         target = Path(args.target).resolve()
-        deviations = load_deviations_file(args.deviations)
-        if target.is_dir() and not args.gerber_dir and not any(
+        try:
+            deviations = load_deviations_file(args.deviations, strict=True)
+        except Exception as exc:  # noqa: BLE001
+            _print_json({"error": f"Failed to load deviations file: {exc}"})
+            return 1
+        is_pure_gerber_dir = target.is_dir() and not args.gerber_dir and not any(
             f.suffix.lower() in SUPPORTED_DOC_SUFFIXES for f in target.rglob("*") if f.is_file()
-        ):
+        )
+        if is_pure_gerber_dir or (not args.gerber_dir and _is_gerber_zip(target)):
             gate = run_cam_dfm_gate(snapshot=None, gerber_dir=target, deviations=deviations)
         else:
             snap = load_project(target)
@@ -344,6 +398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             firmware_path=args.firmware,
             sch_png_dir=args.sch_png_dir,
             deviations_path=args.deviations,
+            llm_config=_build_llm_config(args),
             probe_eda=not args.no_probe,
             run_format_validate=args.format_validate,
             run_cold_reopen=args.cold_reopen,
@@ -352,7 +407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         json_p, md_p = write_reports(after, args.out, before_report=before)
         if args.markdown:
-            print(render_markdown_report(after, before_report=before))
+            print(render_markdown_report(after, before_report=before, base_dir=args.out))
         else:
             payload = after.to_dict()
             payload["report_files"] = {
@@ -373,7 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         specs = [BenchmarkCaseSpec(**item) for item in suite_data.get("cases", [])]
         llm_cfg = _build_llm_config(args)
         assert llm_cfg is not None
-        res = run_vendor_benchmark(llm_cfg, specs)
+        res = run_vendor_benchmark(llm_cfg, specs, suite_path=args.suite)
         jp, mp = write_vendor_evidence(res, args.evidence_dir)
         out = res.to_dict()
         out["evidence_files"] = {

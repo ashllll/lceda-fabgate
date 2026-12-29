@@ -9,19 +9,19 @@ Follows the `easyeda-cli` protocol strictly:
   in a `finally` block and surfaces cleanup failures; never touches `origin:user`.
 - Uses `--code-file` for `invoke` to avoid Windows 32 KB command-line limits.
 - Fail-closed cold-reopen verification:
-  - Waits for project ready (`dmt_Project.waitForReady`)
-  - Iterates every schematic page (`openDocument` -> `waitForDocumentReady` ->
-    `activateDocument` -> `sch_Drc.check(true, false, true)`)
-  - Opens PCB -> `rebuildAllCopperRegions()` -> `startCalculatingRatline()` +
-    `getRatlines()` (`ratlineTotal === 0`) -> `pcb_Drc.check(true, true, true)` +
-    `pcb_Drc.checkDetailed({ includeGroups: true })`
-  - NEVER treats `null`/exception/non-empty violation array as `PASS`.
+  - Asserts `dmt_Project.waitForReady` and `dmt_EditorControl.waitForDocumentReady`
+  - Iterates EVERY schematic page (`sch_Drc.check(true, false, true)`)
+  - Iterates EVERY PCB document (`rebuildAllCopperRegions()`, `getRatlines()` pagination
+    object `{ items, hasMore, total }`, `pcb_Drc.check(true, false, true)` non-UI mode,
+    and `pcb_Drc.checkDetailed({ includeGroups: true })` verifying `state === "passed"`,
+    `totalCount === 0`, and `failedItems === 0`).
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,7 +33,7 @@ from .wal_parser import resolve_eprj3_root
 
 
 class EdaCliError(RuntimeError):
-    """Raised when an EasyEDA Pro CLI command returns an error envelope."""
+    """Raised when an EasyEDA Pro CLI command returns an error envelope or times out."""
 
 
 class EdaCliRunner:
@@ -51,7 +51,16 @@ class EdaCliRunner:
     def _exec(self, args: list[str], timeout: int | None = None) -> dict[str, Any]:
         if not self.available or not self.client.executable:
             raise EdaCliError("No supported EasyEDA Pro / JLCEDA Pro desktop CLI (>=4.1.70) available.")
-        rc, out, err = _run_cli(self.client.executable, args, timeout=timeout or self.timeout)
+        eff_timeout = timeout or self.timeout
+        try:
+            rc, out, err = _run_cli(self.client.executable, args, timeout=eff_timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise EdaCliError(
+                f"EasyEDA CLI command timed out after {eff_timeout}s: {' '.join(args[:4])}"
+            ) from exc
+        except OSError as exc:
+            raise EdaCliError(f"Failed executing EasyEDA CLI: {exc}") from exc
+
         parsed = _parse_json_envelope(out) or _parse_json_envelope(err)
         if parsed is None:
             raise EdaCliError(f"Non-JSON CLI response (rc={rc}): {(out or err).strip()[:300]}")
@@ -69,9 +78,18 @@ class EdaCliRunner:
         if lenient:
             args.append("--lenient")
 
-        env = self._exec(args)
+        try:
+            env = self._exec(args)
+        except EdaCliError as exc:
+            return {
+                "file": fwd_path,
+                "ok": False,
+                "error_count": 1,
+                "error": str(exc),
+            }
+
         if not env.get("ok"):
-            err = env.get("error") or {}
+            err = env.get("error") if isinstance(env.get("error"), dict) else {}
             return {
                 "file": fwd_path,
                 "ok": False,
@@ -80,13 +98,23 @@ class EdaCliRunner:
                 "raw": env,
             }
 
-        val = env.get("value") or {}
-        summary = val.get("summary") or {}
-        nested_ok = bool(val.get("ok", False))
+        raw_val = env.get("value")
+        if not isinstance(raw_val, dict):
+            return {
+                "file": fwd_path,
+                "ok": False,
+                "error_count": 1,
+                "error": f"Unexpected non-object format validate value: {raw_val!r}",
+                "raw": env,
+            }
+
+        summary = raw_val.get("summary") if isinstance(raw_val.get("summary"), dict) else {}
+        problems = raw_val.get("problems") if isinstance(raw_val.get("problems"), list) else []
+        nested_ok = bool(raw_val.get("ok", False))
         err_cnt = int(
             summary.get(
                 "error",
-                summary.get("errors", 0 if nested_ok else len(val.get("problems") or [])),
+                summary.get("errors", 0 if nested_ok else max(len(problems), 1)),
             )
         )
         warn_cnt = int(summary.get("warning", summary.get("warnings", 0)))
@@ -96,7 +124,7 @@ class EdaCliRunner:
             "error_count": err_cnt,
             "warning_count": warn_cnt,
             "summary": summary,
-            "problems": val.get("problems") or [],
+            "problems": problems,
         }
 
     def _resolve_open_target(self, project_path: str | Path) -> str:
@@ -118,9 +146,10 @@ class EdaCliRunner:
 
         env = self._exec(args, timeout=max(self.timeout, 60))
         if not env.get("ok"):
-            err = env.get("error") or {}
+            err = env.get("error") if isinstance(env.get("error"), dict) else {}
             raise EdaCliError(f"open failed: {err.get('code')}: {err.get('message')}")
-        session_id = (env.get("value") or {}).get("sessionId")
+        val = env.get("value") if isinstance(env.get("value"), dict) else {}
+        session_id = val.get("sessionId")
         if not session_id:
             raise EdaCliError(f"open succeeded without sessionId: {env}")
         return str(session_id)
@@ -174,7 +203,7 @@ class EdaCliRunner:
 
             env = self._exec(cli_args, timeout=max(int(timeout_ms / 1000) + 15, 30))
             if not env.get("ok"):
-                err = env.get("error") or {}
+                err = env.get("error") if isinstance(env.get("error"), dict) else {}
                 raise EdaCliError(f"invoke failed: {err.get('code')}: {err.get('message')}")
             return env.get("value")
         finally:
@@ -190,7 +219,7 @@ class EdaCliRunner:
         return False
 
     def run_cold_reopen_drc(self, project_path: str | Path, *, repour: bool = True) -> GateResult:
-        """Fail-closed cold-reopen headless ERC + copper repour + ratlines + strict DRC."""
+        """Fail-closed cold-reopen headless ERC + copper repour + ratlines + strict DRC across ALL sheets & PCBs."""
         if not self.available:
             return GateResult(
                 gate_id="G5-COLD-REOPEN-DRC",
@@ -218,26 +247,35 @@ for (let i = 0; i < 40; i++) {
   await sleep(250);
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load in headless session');
-await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
 
 const out = {
   version: eda.sys_Environment.getEditorCurrentVersion(),
   projectUuid: proj.uuid,
+  schExpectedCount: 0,
   schCheckedCount: 0,
   schErrors: [],
   pcbChecked: false,
-  repourOk: null,
-  ratlineTotal: null,
-  pcbDrcRaw: null,
-  pcbDetailedCount: null,
+  pcbCheckedCount: 0,
+  pcbReports: [],
+  repourOk: true,
+  ratlineTotal: 0,
+  pcbDrcRaw: true,
+  pcbDetailedCount: 0,
+  pcbDetailedState: 'passed',
+  pcbFailedItems: 0,
   notes: [],
 };
 
 const schList = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
 for (const sch of schList) {
   for (const page of (sch.page || [])) {
+    out.schExpectedCount += 1;
     const tabId = await eda.dmt_EditorControl.openDocument(page.uuid);
-    await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+    if (!tabId) throw new Error('Failed to open schematic page: ' + (page.name || page.uuid));
+    const ready = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+    if (ready === false) throw new Error('Schematic page not ready: ' + (page.name || page.uuid));
     await eda.dmt_EditorControl.activateDocument(tabId);
     const res = await eda.sch_Drc.check(true, false, true);
     out.schCheckedCount += 1;
@@ -248,27 +286,91 @@ for (const sch of schList) {
 }
 
 const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
-if (pcbs.length > 0) {
-  const pcbUuid = pcbs[0].uuid;
-  const tabId = await eda.dmt_EditorControl.openDocument(pcbUuid);
-  await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+for (const pcb of pcbs) {
+  const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);
+  if (!tabId) throw new Error('Failed to open PCB document: ' + (pcb.name || pcb.uuid));
+  const ready = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+  if (ready === false) throw new Error('PCB document not ready: ' + (pcb.name || pcb.uuid));
   await eda.dmt_EditorControl.activateDocument(tabId);
+
+  let repourRes = true;
   if (repour && eda.pcb_PrimitivePour && typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
-    out.repourOk = await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+    const poured = await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+    repourRes = Array.isArray(poured);
   }
+  if (!repourRes) out.repourOk = false;
+
   if (eda.pcb_Document && typeof eda.pcb_Document.startCalculatingRatline === 'function') {
     await eda.pcb_Document.startCalculatingRatline();
   }
+  let ratCount = -1;
   if (eda.pcb_Document && typeof eda.pcb_Document.getRatlines === 'function') {
     const rats = await eda.pcb_Document.getRatlines();
-    out.ratlineTotal = Array.isArray(rats) ? rats.length : 0;
+    if (Array.isArray(rats)) {
+      ratCount = rats.length;
+    } else if (rats && typeof rats === 'object') {
+      if (typeof rats.total === 'number') {
+        ratCount = rats.total;
+      } else if (Array.isArray(rats.items)) {
+        ratCount = rats.items.length + (rats.hasMore ? 1 : 0);
+      } else {
+        ratCount = -1;
+      }
+    }
+  } else {
+    ratCount = -1;
   }
-  out.pcbDrcRaw = await eda.pcb_Drc.check(true, true, true);
+  if (ratCount < 0) {
+    out.ratlineTotal = -1;
+  } else if (out.ratlineTotal >= 0) {
+    out.ratlineTotal += ratCount;
+  }
+
+  const drcRaw = await eda.pcb_Drc.check(true, false, true);
+  const drcOk = drcRaw === true || (Array.isArray(drcRaw) && drcRaw.length === 0);
+  if (!drcOk) out.pcbDrcRaw = drcRaw;
+
+  let detCount = 0;
+  let detState = 'passed';
+  let detFailedItems = 0;
   if (typeof eda.pcb_Drc.checkDetailed === 'function') {
     const det = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
-    out.pcbDetailedCount = Array.isArray(det) ? det.length : (det && typeof det.totalCount === 'number' ? det.totalCount : 0);
+    if (Array.isArray(det)) {
+      detCount = det.length;
+      detState = detCount === 0 ? 'passed' : 'failed';
+    } else if (det && typeof det === 'object') {
+      detState = typeof det.state === 'string' ? det.state : 'incomplete';
+      detFailedItems = typeof det.failedItems === 'number' ? det.failedItems : 0;
+      if (typeof det.totalCount === 'number') {
+        detCount = det.totalCount;
+      } else if (Array.isArray(det.violations)) {
+        detCount = det.violations.length;
+      } else {
+        detCount = -1;
+      }
+    } else {
+      detState = 'incomplete';
+      detCount = -1;
+    }
   }
+  if (detCount < 0) {
+    out.pcbDetailedCount = -1;
+  } else if (out.pcbDetailedCount >= 0) {
+    out.pcbDetailedCount += detCount;
+  }
+  if (detState !== 'passed') out.pcbDetailedState = detState;
+  out.pcbFailedItems += detFailedItems;
+  out.pcbCheckedCount += 1;
   out.pcbChecked = true;
+  out.pcbReports.push({
+    pcb: pcb.name || pcb.uuid,
+    repourOk: repourRes,
+    ratlineTotal: ratCount,
+    drcOk,
+    detCount,
+    detState,
+    detFailedItems,
+  });
 }
 return out;
 """.strip()
@@ -323,6 +425,16 @@ return out;
                     evidence={"schErrors": val["schErrors"]},
                 )
             )
+        if int(val.get("schExpectedCount") or 0) > 0 and int(val.get("schCheckedCount") or 0) == 0:
+            findings.append(
+                Finding(
+                    rule_id="CLI-ERC-02",
+                    severity="P0",
+                    category="official_erc",
+                    message="Project contains schematic pages but 0 pages completed native sch_Drc (fail-closed).",
+                    location=str(project_path).replace("\\", "/"),
+                )
+            )
         if not val.get("pcbChecked"):
             findings.append(
                 Finding(
@@ -335,37 +447,61 @@ return out;
                 )
             )
         else:
+            if repour and val.get("repourOk") is False:
+                findings.append(
+                    Finding(
+                        rule_id="CLI-REPOUR-01",
+                        severity="P0",
+                        category="official_drc",
+                        message="rebuildAllCopperRegions() failed or returned invalid result during cold reopen.",
+                        location=str(project_path).replace("\\", "/"),
+                    )
+                )
             if not self._drc_passed(val.get("pcbDrcRaw")):
                 findings.append(
                     Finding(
                         rule_id="CLI-DRC-01",
                         severity="P0",
                         category="official_drc",
-                        message="Official native pcb_Drc.check(true,true,true) did not pass cleanly.",
+                        message="Official native pcb_Drc.check(true,false,true) did not pass cleanly.",
                         location=str(project_path).replace("\\", "/"),
                         evidence={"pcbDrcRaw": val.get("pcbDrcRaw")},
                     )
                 )
-            if val.get("pcbDetailedCount") not in (None, 0):
+            det_cnt = val.get("pcbDetailedCount")
+            det_state = val.get("pcbDetailedState")
+            det_failed = val.get("pcbFailedItems")
+            det_cnt_ok = (not isinstance(det_cnt, bool)) and det_cnt == 0
+            det_failed_ok = (not isinstance(det_failed, bool)) and det_failed == 0
+            det_state_ok = det_state is not None and str(det_state).lower() == "passed"
+            if not (det_cnt_ok and det_failed_ok and det_state_ok):
                 findings.append(
                     Finding(
                         rule_id="CLI-DRC-02",
                         severity="P0",
                         category="official_drc",
-                        message=f"Official pcb_Drc.checkDetailed reported {val['pcbDetailedCount']} violation(s).",
+                        message=(
+                            f"Official pcb_Drc.checkDetailed did not pass cleanly "
+                            f"(count={det_cnt}, state={det_state!r}, failedItems={det_failed})."
+                        ),
                         location=str(project_path).replace("\\", "/"),
-                        evidence={"pcbDetailedCount": val.get("pcbDetailedCount")},
+                        evidence={
+                            "pcbDetailedCount": det_cnt,
+                            "pcbDetailedState": det_state,
+                            "pcbFailedItems": det_failed,
+                        },
                     )
                 )
-            if val.get("ratlineTotal") not in (None, 0):
+            rat_total = val.get("ratlineTotal")
+            if isinstance(rat_total, bool) or rat_total != 0:
                 findings.append(
                     Finding(
                         rule_id="CLI-RATLINE-01",
                         severity="P0",
                         category="official_drc",
-                        message=f"Unrouted ratlines remain on cold reopen: ratlineTotal={val['ratlineTotal']}.",
+                        message=f"Unrouted or unverifiable ratlines on cold reopen: ratlineTotal={rat_total}.",
                         location=str(project_path).replace("\\", "/"),
-                        evidence={"ratlineTotal": val.get("ratlineTotal")},
+                        evidence={"ratlineTotal": rat_total},
                     )
                 )
 
@@ -417,15 +553,19 @@ for (let i = 0; i < 40; i++) {
   await sleep(250);
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load for manufacture export');
-await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
 const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
 if (!pcbs.length) throw new Error('No PCB document found in project');
 const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
-await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000).catch(() => false);
-await eda.dmt_EditorControl.activateDocument(tabId).catch(() => false);
+if (!tabId) throw new Error('Failed to open PCB for manufacture export');
+const docReady = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+if (docReady === false) throw new Error('PCB document did not become ready for manufacture export');
+await eda.dmt_EditorControl.activateDocument(tabId);
 await sleep(400);
 if (eda.pcb_PrimitivePour && typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
-  await eda.pcb_PrimitivePour.rebuildAllCopperRegions().catch(() => null);
+  const poured = await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+  if (!Array.isArray(poured)) throw new Error('rebuildAllCopperRegions failed before Gerber export');
   await sleep(300);
 }
 
@@ -460,7 +600,7 @@ return {
             ("cplCsvB64", "cpl_csv", f"CPL_{base_name}.csv"),
         )
         for js_key, out_key, fname in mapping:
-            b64_data = (val or {}).get(js_key)
+            b64_data = (val or {}).get(js_key) if isinstance(val, dict) else None
             if isinstance(b64_data, str) and b64_data:
                 fp = out / fname
                 fp.write_bytes(base64.b64decode(b64_data))
@@ -491,12 +631,14 @@ for (let i = 0; i < 40; i++) {
   await sleep(250);
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load for 2D/3D preview');
-await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
+if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
 const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
 if (!pcbs.length) throw new Error('No PCB document found');
 const pcbTab = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
-await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000).catch(() => false);
-await eda.dmt_EditorControl.activateDocument(pcbTab).catch(() => false);
+if (!pcbTab) throw new Error('Failed to open PCB for preview');
+await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000);
+await eda.dmt_EditorControl.activateDocument(pcbTab);
 await sleep(300);
 
 let pcb2dTopB64 = null;
@@ -557,7 +699,7 @@ return { pcb2dTopB64, pcb3dTopB64, pcb3dIsoB64, pcb3dBottomB64 };
             ("pcb3dBottomB64", "pcb_3d_bottom", "pcb_3d_bottom.png"),
         )
         for js_key, out_key, fname in mapping:
-            b64_data = (val or {}).get(js_key)
+            b64_data = (val or {}).get(js_key) if isinstance(val, dict) else None
             if isinstance(b64_data, str) and b64_data:
                 fp = out / fname
                 fp.write_bytes(base64.b64decode(b64_data))

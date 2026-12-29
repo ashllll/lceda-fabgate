@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from typing import Any
 
 from .models import FabGateReport
 
@@ -14,9 +16,26 @@ VERDICT_LABELS = {
 }
 
 
+def _md_cell(val: Any) -> str:
+    """Escape pipe characters and newlines for safe Markdown table cells."""
+    return str(val if val is not None else "").replace("\r\n", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def _format_preview_path(img_path: str, base_dir: str | Path | None) -> str:
+    if base_dir is None:
+        return img_path.replace("\\", "/")
+    try:
+        rel = os.path.relpath(Path(img_path).resolve(), Path(base_dir).resolve())
+        return rel.replace("\\", "/")
+    except ValueError:
+        return img_path.replace("\\", "/")
+
+
 def render_markdown_report(
     report: FabGateReport,
     before_report: FabGateReport | None = None,
+    *,
+    base_dir: str | Path | None = None,
 ) -> str:
     """Render a clear, multi-caliber Markdown release report."""
     verdict = VERDICT_LABELS.get(report.release_verdict, report.release_verdict)
@@ -50,7 +69,7 @@ def render_markdown_report(
     )
     for g in report.gates:
         lines.append(
-            f"| `{g.gate_id}` | {g.title} | {'Yes' if g.hard_blocking else 'No'} | "
+            f"| `{_md_cell(g.gate_id)}` | {_md_cell(g.title)} | {'Yes' if g.hard_blocking else 'No'} | "
             f"**{g.status}** | {g.blocking_failure_count} | {len(g.observations)} | {len(g.deviations)} |"
         )
     lines.append("")
@@ -68,7 +87,7 @@ def render_markdown_report(
         for r in report.llm_reviews:
             sha_short = f"`{r.response_sha256[:12]}...`" if r.response_sha256 else "N/A"
             lines.append(
-                f"| `{r.vendor}` | `{r.model}` | `{r.protocol}` | **{r.status}** | "
+                f"| `{_md_cell(r.vendor)}` | `{_md_cell(r.model)}` | `{_md_cell(r.protocol)}` | **{r.status}** | "
                 f"{r.findings_count} | {r.latency_ms} | {sha_short} |"
             )
         lines.append("")
@@ -76,13 +95,15 @@ def render_markdown_report(
     # Before vs After autofix comparison
     if report.autofix is not None:
         af = report.autofix
+        delta = af.after_p0_count - af.before_p0_count
+        delta_str = f"{delta:+d}" if delta != 0 else "0"
         lines.extend(
             [
                 "## 3. Isolated-Copy Auto-Fix Before / After Comparison",
                 "",
                 f"- **Source (untouched)**: `{af.source_path}` (`SHA-256: {af.source_sha256[:16]}...`)",
                 f"- **Isolated Copy**: `{af.copy_path}` (`SHA-256 before: {af.copy_before_sha256[:16]}...` → `after: {af.copy_after_sha256[:16]}...`)",
-                f"- **P0 Blocking Findings**: `{af.before_p0_count}` → `{af.after_p0_count}` (**Δ = -{af.fixed_p0_delta}**)",
+                f"- **P0 Blocking Findings**: `{af.before_p0_count}` → `{af.after_p0_count}` (**Δ = {delta_str}**)",
                 f"- **Cold-Reopen Verified**: `{af.cold_reopen_verified}` ({af.cold_reopen_note or 'N/A'})",
                 "",
             ]
@@ -95,13 +116,18 @@ def render_markdown_report(
                     "|---|---:|---:|---:|",
                 ]
             )
+            seen_gids: set[str] = set()
             for g in report.gates:
+                seen_gids.add(g.gate_id)
                 if g.gate_id in before_map:
                     b_cnt = before_map[g.gate_id].blocking_failure_count
                     a_cnt = g.blocking_failure_count
-                    lines.append(f"| `{g.gate_id}` | {b_cnt} | {a_cnt} | {a_cnt - b_cnt:+d} |")
+                    lines.append(f"| `{_md_cell(g.gate_id)}` | {b_cnt} | {a_cnt} | {a_cnt - b_cnt:+d} |")
                 else:
-                    lines.append(f"| `{g.gate_id}` | N/A | {g.blocking_failure_count} | new |")
+                    lines.append(f"| `{_md_cell(g.gate_id)}` | N/A | {g.blocking_failure_count} | new |")
+            for bg in before_report.gates:
+                if bg.gate_id not in seen_gids:
+                    lines.append(f"| `{_md_cell(bg.gate_id)}` | {bg.blocking_failure_count} | N/A | omitted |")
             lines.append("")
 
         if af.actions:
@@ -115,7 +141,7 @@ def render_markdown_report(
             )
             for act in af.actions:
                 lines.append(
-                    f"| `{act.fix_id}` | `{act.rule_id}` | `{act.target_file}` | {act.description} |"
+                    f"| `{_md_cell(act.fix_id)}` | `{_md_cell(act.rule_id)}` | `{_md_cell(act.target_file)}` | {_md_cell(act.description)} |"
                 )
             lines.append("")
 
@@ -157,16 +183,18 @@ def render_markdown_report(
             )
     lines.append("")
 
-    # Unverified boundaries
+    sec_num = 7
     if report.preview_artifacts:
-        lines.append("## PCB 2D & 3D Visual Previews")
+        lines.append(f"## {sec_num}. PCB 2D & 3D Visual Previews")
         lines.append("")
         for key, img_path in sorted(report.preview_artifacts.items()):
-            lines.append(f"- **{key}**: `{img_path}`")
-            lines.append(f"  ![{key}]({img_path})")
+            disp_path = _format_preview_path(img_path, base_dir)
+            lines.append(f"- **{key}**: `{disp_path}`")
+            lines.append(f"  ![{key}]({disp_path})")
         lines.append("")
+        sec_num += 1
 
-    lines.append("## 7. Explicit Unverified Boundaries")
+    lines.append(f"## {sec_num}. Explicit Unverified Boundaries")
     lines.append("")
     if not report.unverified_boundaries:
         lines.append("- None — all configured hard gates were verified.")
@@ -193,5 +221,8 @@ def write_reports(
         payload["before_report"] = before_report.to_dict()
 
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(render_markdown_report(report, before_report=before_report), encoding="utf-8")
+    md_path.write_text(
+        render_markdown_report(report, before_report=before_report, base_dir=out),
+        encoding="utf-8",
+    )
     return json_path, md_path

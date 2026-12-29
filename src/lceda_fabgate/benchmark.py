@@ -18,10 +18,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
-from .llm_reviewer import LlmConfig, run_llm_stage3_review
+from .llm_reviewer import LlmConfig
 from .models import FabGateReport, LlmReviewRecord
 from .pipeline import run_audit
-from .wal_parser import load_project
 
 
 @dataclass
@@ -31,12 +30,16 @@ class BenchmarkCaseSpec:
     project_path: str
     expected_release_verdict: str  # "RELEASE_BLOCKED" | "OFFLINE_CLEAN_UNVERIFIED" | "RELEASE_ALLOWED"
     datasheets_dir: str | None = None
+    manifest_path: str | None = None
     checklist_path: str | None = None
     gerber_dir: str | None = None
     cpl_path: str | None = None
+    bom_path: str | None = None
     deviations_path: str | None = None
     stage3_config_path: str | None = None
     firmware_path: str | None = None
+    sch_png_dir: str | None = None
+    allow_pcb_auto_nets: bool = False
 
 
 @dataclass
@@ -102,6 +105,7 @@ def run_vendor_benchmark(
     config: LlmConfig,
     cases: list[BenchmarkCaseSpec],
     *,
+    suite_path: str | Path | None = None,
     repo_root: str | Path | None = None,
     references_dir: str | Path | None = None,
     http_post: Callable[[str, dict[str, str], dict[str, Any], int], dict[str, Any]] | None = None,
@@ -110,23 +114,28 @@ def run_vendor_benchmark(
     root = Path(repo_root).resolve() if repo_root else Path.cwd().resolve()
     commit, dirty = get_git_revision(root)
     vendor, model, protocol, _, _ = config.resolved()
-    cmd = f"python -m lceda_fabgate benchmark --vendor {vendor} --model {model}"
+    suite_arg = str(suite_path).replace("\\", "/") if suite_path else "cases/benchmark-suite.json"
+    cmd = f"python -m lceda_fabgate benchmark --vendor {vendor} --model {model} --suite {suite_arg}"
 
     outcomes: list[CaseRunOutcome] = []
     for spec in cases:
         report: FabGateReport = run_audit(
             spec.project_path,
             datasheets_dir=spec.datasheets_dir,
+            manifest_path=spec.manifest_path,
             checklist_path=spec.checklist_path,
             gerber_dir=spec.gerber_dir,
             cpl_path=spec.cpl_path,
+            bom_path=spec.bom_path,
             firmware_path=spec.firmware_path,
+            sch_png_dir=spec.sch_png_dir,
             deviations_path=spec.deviations_path,
             stage3_config_path=spec.stage3_config_path,
             llm_config=config,
             llm_http_post=http_post,
             references_dir=references_dir,
             probe_eda=False,
+            allow_pcb_auto_nets=spec.allow_pcb_auto_nets,
         )
         rec: LlmReviewRecord = (
             report.llm_reviews[0]
@@ -140,7 +149,7 @@ def run_vendor_benchmark(
             )
         )
         verdict_ok = report.release_verdict == spec.expected_release_verdict
-        llm_ok = rec.status == "OK"
+        llm_ok = rec.status == "OK" and bool(rec.response_sha256)
         passed = verdict_ok and llm_ok
         notes = ""
         if not verdict_ok:
@@ -196,7 +205,7 @@ def write_vendor_evidence(result: VendorBenchmarkResult, evidence_dir: str | Pat
         f"- **Timestamp (UTC)**: `{result.timestamp_utc}`",
         f"- **Reproducible Command**: `{result.command}`",
         "",
-        "| Case | Expected Verdict | Actual Verdict | Deterministic P0 | LLM Status | LLM Findings | Latency (ms) | Result |",
+        "| Case | Expected Verdict | Actual Verdict | Total P0 | LLM Status | LLM Findings | Latency (ms) | Result |",
         "|---|---|---|---:|---|---:|---:|---|",
     ]
     for c in result.cases:
@@ -209,19 +218,46 @@ def write_vendor_evidence(result: VendorBenchmarkResult, evidence_dir: str | Pat
     return json_path, md_path
 
 
-def aggregate_vendor_matrix(results: list[VendorBenchmarkResult]) -> dict[str, Any]:
-    """Deduplicate by canonical vendor (official rule: one vendor counted once)."""
+def aggregate_vendor_matrix(
+    results: list[VendorBenchmarkResult],
+    *,
+    expected_git_commit: str | None = None,
+    require_clean_git: bool = False,
+) -> dict[str, Any]:
+    """Deduplicate by canonical vendor (official rule: same version, one vendor counted once)."""
     by_vendor: dict[str, VendorBenchmarkResult] = {}
+    commits = {r.git_commit for r in results if r.git_commit and r.git_commit != "unknown"}
+    target_commit = expected_git_commit or (next(iter(commits)) if len(commits) == 1 else None)
+    version_warnings: list[str] = []
+    if len(commits) > 1 and expected_git_commit is None:
+        version_warnings.append(f"Mixed git_commit values in benchmark matrix: {sorted(commits)}")
+
     for r in results:
         key = r.vendor.strip().lower()
-        # Keep latest PASS or latest entry per vendor
         if key not in by_vendor or (r.overall_pass and not by_vendor[key].overall_pass):
             by_vendor[key] = r
 
-    passed_vendors = sorted(k for k, v in by_vendor.items() if v.overall_pass)
+    passed_vendors: list[str] = []
+    for k, v in sorted(by_vendor.items()):
+        if not v.overall_pass:
+            continue
+        if v.git_dirty:
+            if require_clean_git:
+                version_warnings.append(f"Excluded vendor '{k}' from passed_vendors because git_dirty=True")
+                continue
+            version_warnings.append(f"Vendor '{k}' ran on a dirty working tree (git_dirty=True)")
+        if target_commit and v.git_commit != target_commit:
+            version_warnings.append(
+                f"Excluded vendor '{k}' from passed_vendors due to git_commit mismatch ({v.git_commit} != {target_commit})"
+            )
+            continue
+        passed_vendors.append(k)
+
     return {
+        "fixed_git_commit": target_commit,
         "unique_vendors_tested": len(by_vendor),
         "unique_vendors_passed": len(passed_vendors),
         "passed_vendors": passed_vendors,
+        "version_warnings": version_warnings,
         "records": [v.to_dict() for _, v in sorted(by_vendor.items())],
     }
