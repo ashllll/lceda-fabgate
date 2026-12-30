@@ -24,6 +24,8 @@ import os
 import re
 import shutil
 import stat
+import sys
+import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -155,6 +157,19 @@ def _format_wal_line(header: dict[str, Any], payload: dict[str, Any] | None) -> 
     return f"{h_str}||{p_str}|"
 
 
+def _atomic_write_bytes(file_path: Path, data: bytes) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, file_path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
 def _write_scoped_doc_edits(
     file_path: Path,
     doc: WalDocument,
@@ -163,7 +178,7 @@ def _write_scoped_doc_edits(
     blocks_before_main: list[list[str]] | None = None,
     main_appends: list[str] | None = None,
 ) -> None:
-    """Apply scoped WAL edits per `DOCHEAD` sub-document and normalize file to Unix LF."""
+    """Apply scoped WAL edits per `DOCHEAD` sub-document and normalize file to Unix LF atomically."""
     raw_lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
     sub_map = subdoc_appends or {}
     pre_main = blocks_before_main or []
@@ -172,7 +187,7 @@ def _write_scoped_doc_edits(
     if not sub_map and not pre_main and not post_main:
         raw_bytes = file_path.read_bytes()
         if b"\r\n" in raw_bytes:
-            file_path.write_bytes(raw_bytes.replace(b"\r\n", b"\n"))
+            _atomic_write_bytes(file_path, raw_bytes.replace(b"\r\n", b"\n"))
         return
 
     main_sd = doc.main_subdoc
@@ -208,7 +223,7 @@ def _write_scoped_doc_edits(
     if eof_appends:
         out_lines.extend(eof_appends)
 
-    file_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8", newline="\n")
+    _atomic_write_bytes(file_path, ("\n".join(out_lines) + "\n").encode("utf-8"))
 
 
 def _resolve_doc_file(copy_root: Path, doc: WalDocument) -> Path:
@@ -853,11 +868,18 @@ def _paths_overlap(a: Path, b: Path) -> bool:
 
 
 def _rmtree_force(target: Path) -> None:
-    def _handle_readonly(func: Any, p: str, _exc: Any) -> None:
-        os.chmod(p, stat.S_IWRITE)
-        func(p)
+    if sys.version_info >= (3, 12):
+        def _handle_readonly_exc(func: Any, p: str, _exc: BaseException) -> None:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
 
-    shutil.rmtree(target, onerror=_handle_readonly)
+        shutil.rmtree(target, onexc=_handle_readonly_exc)
+    else:
+        def _handle_readonly(func: Any, p: str, _exc: Any) -> None:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+
+        shutil.rmtree(target, onerror=_handle_readonly)
 
 
 def apply_safe_autofix(
@@ -917,13 +939,21 @@ def apply_safe_autofix(
     actions: list[AutofixAction] = []
     generated_files: list[str] = []
 
-    actions.extend(_fix_bom_value_splits(copy_target, snapshot.sch_documents(), snapshot.sch_components))
-    for pcb_doc in snapshot.pcb_documents():
-        doc_pads = [p for p in snapshot.placed_pads if p.source_file == pcb_doc.source_file]
-        actions.extend(_fix_pcb_document(copy_target, pcb_doc, comp_map, doc_pads))
+    try:
+        actions.extend(_fix_bom_value_splits(copy_target, snapshot.sch_documents(), snapshot.sch_components))
+        for pcb_doc in snapshot.pcb_documents():
+            doc_pads = [p for p in snapshot.placed_pads if p.source_file == pcb_doc.source_file]
+            actions.extend(_fix_pcb_document(copy_target, pcb_doc, comp_map, doc_pads))
 
-    after_snapshot = load_project(copy_target)
-    verify_functional_contract_preserved(snapshot, after_snapshot)
+        after_snapshot = load_project(copy_target)
+        verify_functional_contract_preserved(snapshot, after_snapshot)
+    except Exception:
+        if copy_target.exists():
+            if copy_target.is_dir():
+                _rmtree_force(copy_target)
+            else:
+                copy_target.unlink(missing_ok=True)
+        raise
 
     if cpl_path is not None:
         cpl_out = out_root / "CPL_SMT_ONLY.csv"

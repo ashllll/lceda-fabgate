@@ -534,6 +534,13 @@ return out;
         base_name: str = "FabGate_Export",
     ) -> dict[str, str]:
         """Export Gerber ZIP, BOM CSV, and CPL CSV in a dedicated headless session BEFORE any 3D WebGPU call."""
+        raw_base = str(base_name)
+        if not raw_base or not raw_base.strip() or raw_base in {".", ".."} or any(ch in raw_base for ch in ("/", "\\", ":", "\x00")):
+            raise ValueError(f"Invalid export base_name: {base_name!r}")
+        safe_base = Path(raw_base).name
+        if not safe_base or safe_base in {".", ".."} or safe_base != raw_base:
+            raise ValueError(f"Invalid export base_name: {base_name!r}")
+        base_name = safe_base
         out = Path(out_dir).resolve()
         out.mkdir(parents=True, exist_ok=True)
         export_js = """
