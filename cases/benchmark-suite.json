@@ -22,7 +22,8 @@
       "checklist_path": "cases/case2_pwm_fan_v5_autofix/fabgate-checklist.json",
       "stage3_config_path": "cases/case2_pwm_fan_v5_autofix/stage3-signoff.json",
       "cpl_path": "cases/case2_pwm_fan_v5_autofix/manufacturing/PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
-      "firmware_path": "cases/case2_pwm_fan_v5_autofix/firmware.yaml"
+      "firmware_path": "cases/case2_pwm_fan_v5_autofix/firmware.yaml",
+      "allow_pcb_auto_nets": true
     },
     {
       "case_id": "case3_anomaly_injection",

@@ -46,6 +46,10 @@ KEY_DESIGNATOR_PREFIXES = (
     "SW",
 )
 LCSC_CODE_RE = re.compile(r"^c\d{4,}$")
+GENERIC_VALUE_TOKEN_RE = re.compile(
+    r"^\d+(?:[._rkmunpfv]\d*)?(?:uh|mh|nh|uf|nf|pf|ohm|ohms|khz|mhz|ghz|hz|ma|mv|kv|v|a|w|k|r|m)$",
+    re.IGNORECASE,
+)
 GENERIC_PART_STOPWORDS = {
     "mosfet",
     "nmos",
@@ -160,9 +164,17 @@ def _alnum(s: str) -> str:
 
 
 def _is_meaningful_part_token(tok: str) -> bool:
-    if len(tok) < 4 or tok in GENERIC_PART_STOPWORDS:
+    if len(tok) < 4 or tok in GENERIC_PART_STOPWORDS or GENERIC_VALUE_TOKEN_RE.match(tok):
         return False
     return any(ch.isdigit() for ch in tok)
+
+
+def _is_within_dir(target: Path, root_dir: Path) -> bool:
+    try:
+        target.resolve().relative_to(root_dir.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _is_key_component(comp: ComponentMeta, coverage_mode: str = "key") -> bool:
@@ -207,9 +219,11 @@ def _match_family_pattern(mpn_norm: str, stem_token: str) -> bool:
         if any(ch.isdigit() for ch in base) and mpn_norm.startswith(base) and len(mpn_norm) > len(base):
             return True
     if len(stem_token) >= 5 and any(ch.isdigit() for ch in stem_token) and mpn_norm.startswith(stem_token):
-        return True
+        if len(mpn_norm) == len(stem_token) or not mpn_norm[len(stem_token)].isdigit():
+            return True
     if len(mpn_norm) >= 6 and stem_token.startswith(mpn_norm):
-        return True
+        if len(stem_token) == len(mpn_norm) or not stem_token[len(mpn_norm)].isdigit():
+            return True
     return False
 
 
@@ -287,45 +301,162 @@ def _load_manifest(
         )
         return {}, [], [], set(), findings
 
-    entries = raw.get("datasheets", raw.get("files", raw)) if isinstance(raw, dict) else raw
-    if not isinstance(entries, list):
-        entries = []
+    entries: list[dict[str, Any]] = []
+    if isinstance(raw, dict):
+        has_known_key = any(k in raw for k in ("datasheets", "files", "externalVerifiedOnly"))
+        if not has_known_key:
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest JSON '{mpath.name}' missing required 'datasheets' or 'files' array.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+            return {}, [], [], set(), findings
+        raw_entries = raw.get("datasheets") if "datasheets" in raw else raw.get("files", [])
+        if not isinstance(raw_entries, list):
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' 'datasheets'/'files' field must be a JSON list.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+            raw_entries = []
+        raw_ext = raw.get("externalVerifiedOnly", [])
+        if raw_ext is not None and not isinstance(raw_ext, list):
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' 'externalVerifiedOnly' field must be a JSON list.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+            raw_ext = []
+    elif isinstance(raw, list):
+        raw_entries = raw
+        raw_ext = []
+    else:
+        findings.append(
+            Finding(
+                rule_id="DOC-04",
+                severity="P0",
+                category="datasheet_manifest",
+                message=f"Manifest '{mpath.name}' root must be a JSON object or list, got {type(raw).__name__}.",
+                location=str(mpath).replace("\\", "/"),
+            )
+        )
+        return {}, [], [], set(), findings
 
     mpn_map: dict[str, dict[str, Any]] = {}
     deviations: list[Deviation] = []
     ext_verified_norms: set[str] = set()
-    for entry in entries:
+    for idx, entry in enumerate(raw_entries):
         if not isinstance(entry, dict):
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' entry [{idx}] must be a JSON object.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
             continue
+        rel_p = str(entry.get("path") or entry.get("filename") or "").strip()
+        if not rel_p:
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' entry [{idx}] missing 'path' or 'filename'.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+            continue
+        sha_val = str(entry.get("sha256") or "").strip().lower()
+        if not sha_val:
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' entry '{rel_p}' missing required 64-hex 'sha256'.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+        entries.append(entry)
         for key_field in ("mpns", "supplier_parts", "parts"):
-            for item in entry.get(key_field, []) or []:
+            raw_list = entry.get(key_field)
+            if raw_list is None:
+                continue
+            if not isinstance(raw_list, list):
+                findings.append(
+                    Finding(
+                        rule_id="DOC-04",
+                        severity="P0",
+                        category="datasheet_manifest",
+                        message=f"Manifest '{mpath.name}' field '{key_field}' on '{rel_p}' must be a list.",
+                        location=str(mpath).replace("\\", "/"),
+                    )
+                )
+                continue
+            for item in raw_list:
                 norm = _alnum(str(item))
-                if norm:
+                if norm and not GENERIC_VALUE_TOKEN_RE.match(norm):
                     mpn_map[norm] = entry
         for single_field in ("mpn", "supplier_part"):
             if entry.get(single_field):
-                mpn_map[_alnum(str(entry[single_field]))] = entry
+                snorm = _alnum(str(entry[single_field]))
+                if snorm and not GENERIC_VALUE_TOKEN_RE.match(snorm):
+                    mpn_map[snorm] = entry
 
-    ext_only = raw.get("externalVerifiedOnly", []) if isinstance(raw, dict) else []
-    for item in ext_only or []:
-        if isinstance(item, dict):
-            part_id = str(item.get("mpn") or item.get("part") or item.get("supplier_part") or "").strip()
-            reason = str(item.get("reason") or "").strip()
-            if part_id and reason:
-                ext_verified_norms.add(_alnum(part_id))
-            for k in ("mpn", "part", "supplier_part"):
-                if item.get(k) and reason:
-                    ext_verified_norms.add(_alnum(str(item[k])))
-            deviations.append(
-                Deviation(
-                    rule_id="DOC-EXT-01",
+    for idx_e, item in enumerate(raw_ext or []):
+        if not isinstance(item, dict):
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' externalVerifiedOnly[{idx_e}] must be a JSON object.",
                     location=str(mpath).replace("\\", "/"),
-                    net=None,
-                    measured_geometry=part_id or "external",
-                    reason_unfixable=reason or "External-only verified datasheet",
-                    retest_condition="Archive local %PDF- copy if redistributed",
                 )
             )
+            continue
+        part_id = str(item.get("mpn") or item.get("part") or item.get("supplier_part") or "").strip()
+        reason = str(item.get("reason") or "").strip()
+        if not part_id or not reason:
+            findings.append(
+                Finding(
+                    rule_id="DOC-04",
+                    severity="P0",
+                    category="datasheet_manifest",
+                    message=f"Manifest '{mpath.name}' externalVerifiedOnly[{idx_e}] requires non-empty part and reason.",
+                    location=str(mpath).replace("\\", "/"),
+                )
+            )
+            continue
+        ext_verified_norms.add(_alnum(part_id))
+        for k in ("mpn", "part", "supplier_part"):
+            if item.get(k):
+                ext_verified_norms.add(_alnum(str(item[k])))
+        deviations.append(
+            Deviation(
+                rule_id="DOC-EXT-01",
+                location=str(mpath).replace("\\", "/"),
+                net=None,
+                measured_geometry=part_id,
+                reason_unfixable=reason,
+                retest_condition="Archive local %PDF- copy if redistributed",
+            )
+        )
     return mpn_map, entries, deviations, ext_verified_norms, findings
 
 
@@ -341,6 +472,17 @@ def run_datasheet_gate(
     observations: list[Finding] = []
     deviations: list[Deviation] = []
     pdf_records: list[PdfAuditRecord] = []
+
+    for inv_err in snapshot.input_validation_errors():
+        findings.append(
+            Finding(
+                rule_id="DOC-00-INVALID-PROJECT",
+                severity="P0",
+                category="invalid_project_input",
+                message=inv_err,
+                location=snapshot.root_path,
+            )
+        )
 
     ds_path = Path(datasheets_dir).resolve() if datasheets_dir else None
     has_ds_dir = bool(ds_path and ds_path.is_dir())
@@ -371,7 +513,19 @@ def run_datasheet_gate(
             expected_sha = str(entry.get("sha256") or "").strip().lower()
             if not rel_path:
                 continue
-            target_file = Path(rel_path) if Path(rel_path).is_absolute() else (base_dir / rel_path)
+            rel_p = Path(rel_path)
+            if rel_p.is_absolute() or ".." in rel_p.parts or not _is_within_dir(base_dir / rel_p, base_dir):
+                findings.append(
+                    Finding(
+                        rule_id="DOC-04",
+                        severity="P0",
+                        category="datasheet_manifest",
+                        message=f"Manifest datasheet path '{rel_path}' escapes allowed directory '{base_dir}'.",
+                        location=str(mp).replace("\\", "/"),
+                    )
+                )
+                continue
+            target_file = base_dir / rel_p
             if not target_file.is_file():
                 findings.append(
                     Finding(
@@ -430,9 +584,20 @@ def run_datasheet_gate(
         recs_by_basename: dict[str, list[PdfAuditRecord]] = {}
 
         for pdf in pdf_files:
+            if not _is_within_dir(pdf, ds_path):
+                findings.append(
+                    Finding(
+                        rule_id="DOC-01",
+                        severity="P0",
+                        category="datasheet",
+                        message=f"Datasheet link '{pdf.name}' resolves outside datasheets directory '{ds_path}'.",
+                        location=str(pdf).replace("\\", "/"),
+                    )
+                )
+                continue
             rec = inspect_pdf_file(pdf)
             pdf_records.append(rec)
-            rel_key = str(pdf.resolve().relative_to(ds_path)).replace("\\", "/").lower()
+            rel_key = str(pdf.resolve().relative_to(ds_path.resolve())).replace("\\", "/").lower()
             rec_by_rel[rel_key] = rec
             recs_by_basename.setdefault(rec.filename.lower(), []).append(rec)
             if not rec.is_valid_pdf:
@@ -463,8 +628,20 @@ def run_datasheet_gate(
             expected_sha = str(entry.get("sha256") or "").strip().lower()
             if not rel_path:
                 continue
-            norm_rel = rel_path.replace("\\", "/").lstrip("./").lower()
-            target_file = (ds_path / rel_path) if not Path(rel_path).is_absolute() else Path(rel_path)
+            rel_p = Path(rel_path)
+            if rel_p.is_absolute() or ".." in rel_p.parts or not _is_within_dir(ds_path / rel_p, ds_path):
+                findings.append(
+                    Finding(
+                        rule_id="DOC-04",
+                        severity="P0",
+                        category="datasheet_manifest",
+                        message=f"Manifest datasheet path '{rel_path}' escapes datasheets directory '{ds_path}'.",
+                        location=str(ds_path).replace("\\", "/"),
+                    )
+                )
+                continue
+            norm_rel = "/".join(part for part in rel_path.replace("\\", "/").split("/") if part and part != ".").lower()
+            target_file = ds_path / rel_p
 
             rec = rec_by_rel.get(norm_rel)
             if rec is None and "/" not in norm_rel:
@@ -541,23 +718,40 @@ def run_datasheet_gate(
         c for c in snapshot.authoritative_components() if _is_key_component(c, coverage_mode=coverage_mode)
     ]
     missing_key_parts: list[str] = []
-    if has_ds_dir:
+    if has_ds_dir or bool(manifest_path):
+        manifest_base = ds_path if (has_ds_dir and ds_path is not None) else (Path(manifest_path).resolve().parent if manifest_path else None)
+        if manifest_base is not None:
+            for r in valid_pdfs:
+                try:
+                    rel_m = str(Path(r.path).resolve().relative_to(manifest_base.resolve())).replace("\\", "/").lower()
+                    valid_rel_or_names.add(rel_m)
+                except ValueError:
+                    pass
         for comp in active_key_parts:
             matched = False
             for cand in (comp.manufacturer_part, comp.supplier_part, comp.value):
                 norm = _alnum(cand)
-                if not norm:
+                if not norm or GENERIC_VALUE_TOKEN_RE.match(norm):
                     continue
                 if norm in ext_verified_norms:
                     matched = True
                     break
                 if norm in manifest_mpn_map:
                     entry = manifest_mpn_map[norm]
-                    raw_ref = str(entry.get("path") or entry.get("filename") or "").replace("\\", "/").lstrip("./").lower()
-                    fname = Path(raw_ref).name.lower()
-                    if (raw_ref and raw_ref in valid_rel_or_names) or (fname and fname in valid_rel_or_names):
-                        matched = True
-                        break
+                    raw_ref = "/".join(
+                        part
+                        for part in str(entry.get("path") or entry.get("filename") or "").replace("\\", "/").split("/")
+                        if part and part != "."
+                    ).lower()
+                    if "/" in raw_ref:
+                        if raw_ref in valid_rel_or_names:
+                            matched = True
+                            break
+                    else:
+                        fname = Path(raw_ref).name.lower()
+                        if (raw_ref and raw_ref in valid_rel_or_names) or (fname and fname in valid_rel_or_names):
+                            matched = True
+                            break
             if not matched:
                 matched = any(_matches_pdf_filename(comp, stem) for stem in valid_stems)
 
@@ -592,6 +786,12 @@ def run_datasheet_gate(
                 raw_cl = json.loads(cp.read_text(encoding="utf-8"))
                 if not isinstance(raw_cl, dict):
                     raise ValueError(f"Expected JSON object at root, got {type(raw_cl).__name__}")
+                if "pre_fab" not in raw_cl and "post_fab" not in raw_cl:
+                    raise ValueError("Checklist JSON object must contain 'pre_fab' and/or 'post_fab' arrays")
+                if "pre_fab" in raw_cl and raw_cl["pre_fab"] is not None and not isinstance(raw_cl["pre_fab"], list):
+                    raise ValueError("'pre_fab' must be a JSON list")
+                if "post_fab" in raw_cl and raw_cl["post_fab"] is not None and not isinstance(raw_cl["post_fab"], list):
+                    raise ValueError("'post_fab' must be a JSON list")
                 data = raw_cl
             except Exception as exc:  # noqa: BLE001
                 findings.append(
@@ -604,8 +804,18 @@ def run_datasheet_gate(
                     )
                 )
                 data = {}
-            for item in (data.get("pre_fab") or []) if isinstance(data, dict) else []:
+            for idx_pf, item in enumerate((data.get("pre_fab") or []) if isinstance(data, dict) else []):
                 if not isinstance(item, dict):
+                    pre_fab_unresolved += 1
+                    findings.append(
+                        Finding(
+                            rule_id="DOC-03",
+                            severity="P0",
+                            category="pre_fab_freeze",
+                            message=f"Invalid non-object entry pre_fab[{idx_pf}] in '{cp.name}'.",
+                            location=str(cp).replace("\\", "/"),
+                        )
+                    )
                     continue
                 status = str(item.get("status", "OPEN")).upper()
                 if status not in {"PASS", "CLOSED", "VERIFIED", "DONE"}:
@@ -623,8 +833,17 @@ def run_datasheet_gate(
                             evidence=item,
                         )
                     )
-            for item in (data.get("post_fab") or []) if isinstance(data, dict) else []:
+            for idx_post, item in enumerate((data.get("post_fab") or []) if isinstance(data, dict) else []):
                 if not isinstance(item, dict):
+                    findings.append(
+                        Finding(
+                            rule_id="DOC-03",
+                            severity="P0",
+                            category="pre_fab_freeze",
+                            message=f"Invalid non-object entry post_fab[{idx_post}] in '{cp.name}'.",
+                            location=str(cp).replace("\\", "/"),
+                        )
+                    )
                     continue
                 status = str(item.get("status", "PENDING")).upper()
                 if status not in {"PASS", "CLOSED", "VERIFIED", "DONE"}:
@@ -656,7 +875,7 @@ def run_datasheet_gate(
     has_p0 = any(f.severity == "P0" for f in findings)
     if has_p0:
         gate_status = "FAIL"
-    elif not has_ds_dir:
+    elif not has_ds_dir and not manifest_path:
         gate_status = "WARN"
     else:
         gate_status = "PASS"

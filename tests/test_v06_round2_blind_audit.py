@@ -345,6 +345,30 @@ def test_firmware_multibus_yaml_deferred_c3_d_pins_usb_regex_and_per_bus_i2c_add
     spec = parse_firmware_spec(yml)
     assert len(spec.i2c_buses) == 2
 
+    mb_proj = tmp_path / "mb_s3"
+    (mb_proj / "pcb").mkdir(parents=True)
+    (mb_proj / "pcb" / "mb.epcb2").write_text(
+        "\n".join(
+            [
+                '{"type":"DOCHEAD","ticket":1}||{"docType":"FOOTPRINT","uuid":"fp_mb"}|',
+                '{"type":"META","ticket":1,"id":"META"}||{"title":"MOD"}|',
+                '{"type":"PAD","ticket":2,"id":"p5"}||{"layerId":1,"num":"GPIO5","centerX":0,"centerY":0,"defaultPad":{"padType":"RECT","width":30,"height":30}}|',
+                '{"type":"PAD","ticket":3,"id":"p6"}||{"layerId":1,"num":"GPIO6","centerX":50,"centerY":0,"defaultPad":{"padType":"RECT","width":30,"height":30}}|',
+                '{"type":"PAD","ticket":4,"id":"p8"}||{"layerId":1,"num":"GPIO8","centerX":100,"centerY":0,"defaultPad":{"padType":"RECT","width":30,"height":30}}|',
+                '{"type":"PAD","ticket":5,"id":"p9"}||{"layerId":1,"num":"GPIO9","centerX":150,"centerY":0,"defaultPad":{"padType":"RECT","width":30,"height":30}}|',
+                '{"type":"DOCHEAD","ticket":10}||{"docType":"PCB","uuid":"p_mb"}|',
+                '{"type":"COMPONENT","ticket":11,"id":"c_mcu"}||{"layerId":1,"x":100,"y":100,"footprint":"fp_mb","attrs":{"Designator":"U1","Value":"ESP32-S3-WROOM-1"}}|',
+                '{"type":"PAD_NET","ticket":12,"id":"[\\"PAD_NET\\",\\"c_mcu\\",\\"GPIO5\\",\\"p5\\"]"}||{"padNet":"I2C0_SDA"}|',
+                '{"type":"PAD_NET","ticket":13,"id":"[\\"PAD_NET\\",\\"c_mcu\\",\\"GPIO6\\",\\"p6\\"]"}||{"padNet":"I2C0_SCL"}|',
+                '{"type":"PAD_NET","ticket":14,"id":"[\\"PAD_NET\\",\\"c_mcu\\",\\"GPIO8\\",\\"p8\\"]"}||{"padNet":"I2C1_SDA"}|',
+                '{"type":"PAD_NET","ticket":15,"id":"[\\"PAD_NET\\",\\"c_mcu\\",\\"GPIO9\\",\\"p9\\"]"}||{"padNet":"I2C1_SCL"}|',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    mb_gate = run_firmware_gate(load_project(mb_proj), yml)
+    assert not any(f.rule_id == "FW-I2C-ADDR-01" for f in mb_gate.findings), mb_gate.findings
+
     # 2. Deferred ESP32-C3 D4/D5 (GPIO6/GPIO7) + LED+/LOAD- nets must NOT trigger FW-USB-PIN-01 or FW-I2C-SWAP-01
     proj = tmp_path / "c3_fw"
     (proj / "pcb").mkdir(parents=True)

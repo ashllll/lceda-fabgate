@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -12,19 +13,44 @@ from typing import Any, Sequence
 from . import __version__
 from .benchmark import BenchmarkCaseSpec, run_vendor_benchmark, write_vendor_evidence
 from .cam_dfm_gate import run_cam_dfm_gate
-from .cli_runner import EdaCliRunner
+from .cli_runner import EdaCliError, EdaCliRunner
 from .datasheet_gate import run_datasheet_gate
 from .eda_detector import detect_eda_client, probe_doctor
 from .elec_mech_gate import run_elec_mech_gate
 from .firmware_gate import run_firmware_gate
 from .llm_reviewer import VENDOR_PRESETS, LlmConfig, run_llm_stage3_review
-from .pipeline import load_deviations_file, run_audit, run_autofix_pipeline
+from .pipeline import EXPECTED_PREVIEW_KEYS, load_deviations_file, run_audit, run_autofix_pipeline
 from .reporting import render_markdown_report, write_reports
 from .sch_gate import run_schematic_gate
 from .smt_filter import filter_cpl_to_smt_only
-from .wal_parser import SUPPORTED_DOC_SUFFIXES, _discover_project_doc_files, load_project, resolve_eprj3_root
+from .wal_parser import (
+    SUPPORTED_DOC_SUFFIXES,
+    _discover_project_doc_files,
+    _is_ignored_path,
+    load_project,
+    resolve_eprj3_root,
+)
 
-GERBER_EXTS = {".GTP", ".GBP", ".GTS", ".GBS", ".GTL", ".GBL", ".GKO", ".GTO", ".GBO", ".DRL", ".XLN", ".GBR"}
+GERBER_EXTS = {
+    ".GTP",
+    ".GBP",
+    ".GTS",
+    ".GBS",
+    ".GTL",
+    ".GBL",
+    ".GKO",
+    ".GM1",
+    ".GML",
+    ".GTO",
+    ".GBO",
+    ".DRL",
+    ".XLN",
+    ".TAP",
+    ".NCD",
+    ".DRD",
+    ".EXC",
+    ".GBR",
+}
 
 
 def _ensure_utf8_stdio() -> None:
@@ -42,16 +68,38 @@ def _print_json(payload: dict[str, Any]) -> None:
 
 
 def _build_llm_config(args: argparse.Namespace) -> LlmConfig | None:
-    vendor = getattr(args, "vendor", None)
-    if not vendor:
+    raw_vendor = getattr(args, "vendor", None)
+    model = getattr(args, "model", None)
+    protocol = getattr(args, "protocol", None)
+    base_url = getattr(args, "base_url", None)
+    api_key = getattr(args, "api_key", None)
+
+    if raw_vendor is not None:
+        vendor = str(raw_vendor).strip()
+        if not vendor:
+            raise ValueError("--vendor cannot be empty or whitespace.")
+    elif any(v is not None and str(v).strip() != "" for v in (model, protocol, base_url, api_key)):
+        proto_to_vendor = {
+            "ollama": "ollama",
+            "anthropic": "anthropic",
+            "gemini": "gemini",
+            "openai_compat": "openai",
+        }
+        vendor = proto_to_vendor.get(str(protocol or "").strip(), "openai")
+    else:
         return None
+
     return LlmConfig(
         vendor=vendor,
-        model=getattr(args, "model", None),
-        protocol=getattr(args, "protocol", None),
-        base_url=getattr(args, "base_url", None),
-        api_key=getattr(args, "api_key", None),
+        model=model,
+        protocol=protocol,
+        base_url=base_url,
+        api_key=api_key,
     )
+
+
+def _is_gerber_ext(ext_upper: str) -> bool:
+    return ext_upper in GERBER_EXTS or bool(re.fullmatch(r"\.G\d+", ext_upper))
 
 
 def _is_gerber_zip(path: Path) -> bool:
@@ -62,7 +110,7 @@ def _is_gerber_zip(path: Path) -> bool:
     with zipfile.ZipFile(path, "r") as zf:
         names = zf.namelist()
         has_eda = any(Path(n).suffix.lower() in SUPPORTED_DOC_SUFFIXES for n in names)
-        has_gerber = any(Path(n).suffix.upper() in GERBER_EXTS for n in names)
+        has_gerber = any(_is_gerber_ext(Path(n).suffix.upper()) for n in names)
         return has_gerber and not has_eda
 
 
@@ -203,6 +251,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    try:
+        return _dispatch_command(args, parser)
+    except (FileNotFoundError, ValueError, EdaCliError) as exc:
+        _print_json({"ok": False, "error": str(exc)})
+        return 1
+
+
+def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "detect":
         info = detect_eda_client()
         _print_json(info.to_dict())
@@ -236,22 +292,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for d in snap.documents
             ],
         }
-        fv_ok = True
+        fv_ok = not bool(snap.input_validation_errors())
+        if snap.input_validation_errors():
+            payload["input_errors"] = snap.input_validation_errors()
         if args.format_validate:
             runner = EdaCliRunner()
             root, _, _ = resolve_eprj3_root(args.project)
-            files = (
-                [root]
-                if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES
-                else (_discover_project_doc_files(root) if root.is_dir() else [])
-            )
+            if root.is_file() and root.suffix.lower() in (SUPPORTED_DOC_SUFFIXES | {".ecfg"}):
+                files = [root]
+            elif root.is_dir():
+                files = list(_discover_project_doc_files(root))
+                for ecfg in sorted(root.rglob("*.ecfg")):
+                    if ecfg.is_file() and not _is_ignored_path(ecfg.relative_to(root).parts):
+                        files.append(ecfg)
+            else:
+                files = []
             if not runner.available or not files:
                 payload["format_validate"] = []
                 fv_ok = False
             else:
                 fv_res = [runner.format_validate(f, lenient=True) for f in files]
                 payload["format_validate"] = fv_res
-                fv_ok = all(bool(r.get("ok")) for r in fv_res)
+                fv_ok = fv_ok and all(bool(r.get("ok")) for r in fv_res)
         _print_json(payload)
         return 0 if fv_ok else 1
 
@@ -276,15 +338,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not runner.available:
                 fv = [{"file": str(root).replace("\\", "/"), "ok": False, "error_count": 1, "error": "CLI unavailable"}]
             else:
-                files = (
-                    [root]
-                    if root.is_file() and root.suffix.lower() == ".esch2"
-                    else (
-                        [f for f in _discover_project_doc_files(root) if f.suffix.lower() == ".esch2"]
-                        if root.is_dir()
-                        else []
-                    )
-                )
+                if root.is_file() and root.suffix.lower() in {".esch2", ".ecfg"}:
+                    files = [root]
+                elif root.is_dir():
+                    files = [f for f in _discover_project_doc_files(root) if f.suffix.lower() == ".esch2"]
+                    for ecfg in sorted(root.rglob("*.ecfg")):
+                        if ecfg.is_file() and not _is_ignored_path(ecfg.relative_to(root).parts):
+                            files.append(ecfg)
+                else:
+                    files = []
                 if not files:
                     fv = [
                         {
@@ -420,8 +482,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "export-previews":
         runner = EdaCliRunner()
         written = runner.export_2d_3d_previews(args.project, args.out)
-        _print_json({"ok": bool(written), "previews": written})
-        return 0 if written else 1
+        complete = EXPECTED_PREVIEW_KEYS <= set(written.keys())
+        _print_json({"ok": complete, "previews": written})
+        return 0 if complete else 1
 
     if args.command == "benchmark":
         suite_data = json.loads(Path(args.suite).read_text(encoding="utf-8"))

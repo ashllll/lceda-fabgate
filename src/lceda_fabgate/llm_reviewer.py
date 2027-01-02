@@ -17,6 +17,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,23 @@ from .models import Finding, GateResult, LlmReviewRecord
 from .wal_parser import ProjectSnapshot
 
 WireProtocol = Literal["openai_compat", "anthropic", "gemini", "ollama"]
-NO_TEMP_MODEL_PREFIXES = ("o1", "o3", "o4")
+NO_TEMP_MODEL_PREFIXES = ("o1", "o3", "o4", "gpt-5", "kimi-k2.5", "kimi-k2-thinking")
+VENDOR_ALIASES: dict[str, str] = {
+    "google": "gemini",
+    "google-gemini": "gemini",
+    "kimi": "moonshot",
+    "moonshot-ai": "moonshot",
+    "glm": "zhipu",
+    "bigmodel": "zhipu",
+    "zhipuai": "zhipu",
+    "alibaba": "qwen",
+    "dashscope": "qwen",
+    "claude": "anthropic",
+    "grok": "xai",
+    "volcengine": "doubao",
+    "bytedance": "doubao",
+    "01ai": "yi",
+}
 
 
 @dataclass(frozen=True)
@@ -164,14 +181,21 @@ class LlmConfig:
     temperature: float = 0.0
 
     def resolved(self) -> tuple[str, str, WireProtocol, str, str | None]:
-        key = self.vendor.strip().lower()
+        raw_key = self.vendor.strip().lower()
+        key = VENDOR_ALIASES.get(raw_key, raw_key)
         preset = VENDOR_PRESETS.get(key)
         protocol: WireProtocol = self.protocol or (preset.protocol if preset else "openai_compat")
-        model = self.model or (preset.default_model if preset else "gpt-4.1-mini")
-        base_url = self.base_url or (preset.base_url if preset else "https://api.openai.com/v1/chat/completions")
+        model = (self.model.strip() if self.model and self.model.strip() else None) or (
+            preset.default_model if preset else "gpt-4.1-mini"
+        )
+        base_url = (self.base_url.strip() if self.base_url and self.base_url.strip() else None) or (
+            preset.base_url if preset else "https://api.openai.com/v1/chat/completions"
+        )
         api_key = self.api_key
         if api_key is None and preset and preset.env_key:
             api_key = os.environ.get(preset.env_key)
+        if api_key is not None:
+            api_key = api_key.strip() or None
         return key, model, protocol, base_url, api_key
 
 
@@ -223,7 +247,7 @@ def build_stage3_prompt(
         for name in ("pitfalls-electrical.md", "pitfalls-mechanical-smt.md"):
             rf = eff_ref_dir / name
             if rf.is_file():
-                ref_snippets.append(f"### {name}\n" + rf.read_text(encoding="utf-8")[:2500])
+                ref_snippets.append(f"### {name}\n" + rf.read_text(encoding="utf-8")[:4500])
 
     payload = {
         "project_name": snapshot.project_name,
@@ -238,12 +262,13 @@ def build_stage3_prompt(
     return prompt
 
 
-_STAGE3_SCHEMA_KEYS = {"summary", "verdict_recommendation", "findings", "unverified_risks"}
+_STAGE3_REQUIRED_CORE_KEYS = {"verdict_recommendation", "findings", "unverified_risks"}
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse Stage-3 schema JSON object from LLM text safely (never hijacked by prose `{...}`)."""
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    """Parse Stage-3 schema JSON object from LLM text safely (stripping closed & truncated `<think>`)."""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE).strip()
 
     # 1. Collect valid JSON dicts from fenced code blocks, preferring the last schema-matching object
     fenced_candidates: list[dict[str, Any]] = []
@@ -256,11 +281,11 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
                     fenced_candidates.append(parsed)
             except json.JSONDecodeError:
                 continue
-    schema_fenced = [c for c in fenced_candidates if _STAGE3_SCHEMA_KEYS & set(c.keys())]
+    schema_fenced = [c for c in fenced_candidates if _STAGE3_REQUIRED_CORE_KEYS & set(c.keys())]
     if schema_fenced:
         return schema_fenced[-1]
 
-    # 2. Scan all balanced JSON objects via JSONDecoder.raw_decode, preferring the last schema-matching object
+    # 2. Scan top-level balanced JSON objects via JSONDecoder.raw_decode, preferring the last schema-matching object
     decoder = json.JSONDecoder()
     all_candidates: list[dict[str, Any]] = []
     idx = 0
@@ -278,20 +303,35 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
             pass
         idx = brace + 1
 
-    schema_matches = [c for c in all_candidates if _STAGE3_SCHEMA_KEYS & set(c.keys())]
+    schema_matches = [c for c in all_candidates if _STAGE3_REQUIRED_CORE_KEYS & set(c.keys())]
     if schema_matches:
         return schema_matches[-1]
 
     raise ValueError(
         "LLM response did not contain a valid Stage-3 JSON object with required schema keys "
-        "(expected at least one of: summary, verdict_recommendation, findings, unverified_risks)."
+        "(expected at least one of: verdict_recommendation, findings, unverified_risks)."
     )
 
 
-def _redact_secret(text: str, secret: str | None) -> str:
-    if not secret or len(secret) < 4:
-        return text
-    return text.replace(secret, "***REDACTED***")
+def _redact_secret(text: str, *secrets: str | None) -> str:
+    out = text
+    for secret in secrets:
+        if not secret:
+            continue
+        variants: list[str] = []
+        for cand in (
+            secret,
+            secret.strip(),
+            repr(secret)[1:-1],
+            repr(secret.encode("utf-8"))[2:-1],
+            urllib.parse.quote(secret, safe=""),
+            urllib.parse.quote(secret.strip(), safe=""),
+        ):
+            if cand and len(cand) >= 4 and cand not in variants:
+                variants.append(cand)
+        for v in sorted(variants, key=len, reverse=True):
+            out = out.replace(v, "***REDACTED***")
+    return out
 
 
 def _default_http_post(
@@ -302,8 +342,16 @@ def _default_http_post(
 ) -> dict[str, Any]:
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        except Exception:  # noqa: BLE001
+            err_body = ""
+        raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {err_body}".strip()) from exc
     return json.loads(raw)
 
 
@@ -339,13 +387,34 @@ def _dispatch_protocol(
         resp = http_post(base_url, headers, body, timeout)
         choices = resp.get("choices")
         if not isinstance(choices, list) or not choices:
+            out_items = resp.get("output")
+            if isinstance(out_items, list) and out_items:
+                parts_txt: list[str] = []
+                for oi in out_items:
+                    if isinstance(oi, dict):
+                        if isinstance(oi.get("content"), list):
+                            for cb in oi["content"]:
+                                if isinstance(cb, dict) and cb.get("type") in (None, "text", "output_text"):
+                                    parts_txt.append(str(cb.get("text") or ""))
+                        elif isinstance(oi.get("text"), str):
+                            parts_txt.append(oi["text"])
+                usage = resp.get("usage") or {}
+                return "\n".join(parts_txt), usage.get("input_tokens") or usage.get("prompt_tokens"), usage.get("output_tokens") or usage.get("completion_tokens")
             base_resp = resp.get("base_resp")
             if isinstance(base_resp, dict) and base_resp.get("status_msg"):
                 raise RuntimeError(f"Vendor API error ({base_resp.get('status_code')}): {base_resp.get('status_msg')}")
             raise RuntimeError(f"OpenAI-compatible response missing choices: {str(resp)[:240]}")
-        content = (choices[0].get("message") or {}).get("content") or ""
+        raw_content = (choices[0].get("message") or {}).get("content") or ""
+        if isinstance(raw_content, list):
+            content = "\n".join(
+                str(blk.get("text") or "")
+                for blk in raw_content
+                if isinstance(blk, dict) and blk.get("type") in (None, "text", "output_text")
+            )
+        else:
+            content = str(raw_content)
         usage = resp.get("usage") or {}
-        return str(content), usage.get("prompt_tokens"), usage.get("completion_tokens")
+        return content, usage.get("prompt_tokens"), usage.get("completion_tokens")
 
     if protocol == "anthropic":
         headers = {
@@ -371,7 +440,10 @@ def _dispatch_protocol(
         return text, usage.get("input_tokens"), usage.get("output_tokens")
 
     if protocol == "gemini":
-        url = base_url.format(model=model)
+        clean_model = model.strip()
+        if clean_model.startswith("models/"):
+            clean_model = clean_model[len("models/") :]
+        url = base_url.format(model=clean_model)
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": str(api_key),
@@ -455,6 +527,9 @@ def run_llm_stage3_review(
         raw_findings = parsed.get("findings", [])
         if raw_findings is not None and not isinstance(raw_findings, list):
             raise ValueError("LLM JSON 'findings' field must be a list")
+        raw_risks = parsed.get("unverified_risks", [])
+        if raw_risks is not None and not isinstance(raw_risks, (list, str)):
+            raise ValueError("LLM JSON 'unverified_risks' field must be a list or string")
     except Exception as exc:  # noqa: BLE001
         latency_ms = int((time.monotonic() - t0) * 1000)
         return [], LlmReviewRecord(
@@ -463,28 +538,53 @@ def run_llm_stage3_review(
             protocol=protocol,
             status="ERROR",
             latency_ms=latency_ms,
-            error=_redact_secret(str(exc), api_key),
+            error=_redact_secret(str(exc), config.api_key, api_key),
         )
 
     latency_ms = int((time.monotonic() - t0) * 1000)
     resp_sha = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
     findings: list[Finding] = []
-    valid_sev = {"P0", "P1", "P2", "INFO"}
+    sev_aliases = {
+        "P0": "P0",
+        "CRITICAL": "P0",
+        "FATAL": "P0",
+        "BLOCKER": "P0",
+        "BLOCK": "P0",
+        "HIGH": "P0",
+        "ERROR": "P0",
+        "P1": "P1",
+        "WARN": "P1",
+        "WARNING": "P1",
+        "MEDIUM": "P1",
+        "P2": "P2",
+        "LOW": "P2",
+        "MINOR": "P2",
+        "INFO": "INFO",
+        "NOTE": "INFO",
+    }
+
+    def _coerce_opt_str(val: Any) -> str | None:
+        if val is None:
+            return None
+        if isinstance(val, list):
+            joined = ",".join(str(x).strip() for x in val if str(x).strip())
+            return joined or None
+        s = str(val).strip()
+        return s or None
 
     for item in parsed.get("findings") or []:
         if not isinstance(item, dict):
             continue
-        sev = str(item.get("severity", "P1")).upper()
-        if sev not in valid_sev:
-            sev = "P1"
+        raw_sev = str(item.get("severity", "P1")).strip().upper()
+        sev = sev_aliases.get(raw_sev, "P1")
         findings.append(
             Finding(
                 rule_id=str(item.get("rule_id") or "LLM-S3"),
                 severity=sev,  # type: ignore[arg-type]
                 category="llm_elec_mech",
                 message=str(item.get("message") or "").strip(),
-                designator=item.get("designator"),
-                net=item.get("net"),
+                designator=_coerce_opt_str(item.get("designator")),
+                net=_coerce_opt_str(item.get("net")),
                 evidence={
                     "vendor": vendor,
                     "model": model,
@@ -493,41 +593,90 @@ def run_llm_stage3_review(
             )
         )
 
-    verdict_rec = str(parsed.get("verdict_recommendation") or "").strip().upper()
-    if verdict_rec == "BLOCK" and not any(f.severity == "P0" for f in findings):
-        findings.append(
-            Finding(
-                rule_id="LLM-BLOCK-01",
-                severity="P0",
-                category="llm_elec_mech",
-                message=str(parsed.get("summary") or "LLM Stage 3 review returned verdict_recommendation=BLOCK."),
-                evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+    raw_risks_val = parsed.get("unverified_risks")
+    if isinstance(raw_risks_val, str):
+        risk_list = [raw_risks_val] if raw_risks_val.strip() else []
+    elif isinstance(raw_risks_val, list):
+        risk_list = [str(r) for r in raw_risks_val if r is not None and str(r).strip()]
+    else:
+        risk_list = []
+
+    raw_verdict_rec = parsed.get("verdict_recommendation")
+    verdict_rec = str(raw_verdict_rec).strip().upper() if raw_verdict_rec is not None else ""
+    block_verdicts = {"BLOCK", "BLOCKED", "RELEASE_BLOCKED", "FAIL", "FAILED", "REJECT", "DENY"}
+    verify_verdicts = {
+        "NEEDS_VERIFICATION",
+        "NEED_VERIFICATION",
+        "UNVERIFIED",
+        "WARN",
+        "WARNING",
+        "OFFLINE_CLEAN_UNVERIFIED",
+        "REVIEW",
+    }
+    pass_verdicts = {"PASS", "ALLOW", "RELEASE_ALLOWED", "OK", "CLEAN"}
+
+    if verdict_rec in block_verdicts:
+        norm_verdict: str | None = "BLOCK"
+        if not any(f.severity == "P0" for f in findings):
+            findings.append(
+                Finding(
+                    rule_id="LLM-BLOCK-01",
+                    severity="P0",
+                    category="llm_elec_mech",
+                    message=str(parsed.get("summary") or f"LLM Stage 3 review returned verdict_recommendation={verdict_rec}."),
+                    evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+                )
             )
-        )
-    elif verdict_rec == "NEEDS_VERIFICATION" and not any(f.severity in {"P0", "P1"} for f in findings):
+    elif verdict_rec in verify_verdicts:
+        norm_verdict = "NEEDS_VERIFICATION"
+        if not any(f.rule_id in {"LLM-VERIFY-01", "LLM-RISK-01"} for f in findings) and not risk_list:
+            findings.append(
+                Finding(
+                    rule_id="LLM-VERIFY-01",
+                    severity="P1",
+                    category="llm_unverified_risk",
+                    message=str(
+                        parsed.get("summary") or f"LLM Stage 3 review returned verdict_recommendation={verdict_rec}."
+                    ),
+                    evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+                )
+            )
+    elif verdict_rec in pass_verdicts:
+        norm_verdict = "PASS"
+    elif verdict_rec:
+        norm_verdict = "NEEDS_VERIFICATION"
         findings.append(
             Finding(
                 rule_id="LLM-VERIFY-01",
                 severity="P1",
                 category="llm_unverified_risk",
-                message=str(
-                    parsed.get("summary") or "LLM Stage 3 review returned verdict_recommendation=NEEDS_VERIFICATION."
-                ),
+                message=f"LLM Stage 3 review returned unrecognized verdict_recommendation={verdict_rec!r}.",
+                evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
+            )
+        )
+    else:
+        # Missing/empty verdict is never treated as an implicit PASS: require manual verification.
+        norm_verdict = "NEEDS_VERIFICATION"
+        findings.append(
+            Finding(
+                rule_id="LLM-VERIFY-01",
+                severity="P1",
+                category="llm_unverified_risk",
+                message="LLM Stage 3 review JSON omitted verdict_recommendation; manual verification required.",
                 evidence={"vendor": vendor, "model": model, "verdict_recommendation": verdict_rec},
             )
         )
 
-    for risk in parsed.get("unverified_risks") or []:
-        if isinstance(risk, str) and risk.strip():
-            findings.append(
-                Finding(
-                    rule_id="LLM-RISK-01",
-                    severity="P1",
-                    category="llm_unverified_risk",
-                    message=risk.strip(),
-                    evidence={"vendor": vendor, "model": model},
-                )
+    for risk in risk_list:
+        findings.append(
+            Finding(
+                rule_id="LLM-RISK-01",
+                severity="P1",
+                category="llm_unverified_risk",
+                message=risk.strip(),
+                evidence={"vendor": vendor, "model": model},
             )
+        )
 
     record = LlmReviewRecord(
         vendor=vendor,
@@ -540,5 +689,6 @@ def run_llm_stage3_review(
         findings_count=len(findings),
         response_sha256=resp_sha,
         summary=str(parsed.get("summary") or "")[:300],
+        verdict_recommendation=norm_verdict,
     )
     return findings, record

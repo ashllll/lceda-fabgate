@@ -24,11 +24,11 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from .models import Finding, GateResult
-from .wal_parser import ComponentMeta, ProjectSnapshot
+from .wal_parser import ComponentMeta, ProjectSnapshot, is_dnp_component_attrs
 
 DESIGNATOR_COLS = ("Designator", "位号", "RefDes", "Ref")
-FOOTPRINT_COLS = ("Footprint", "封装", "Package")
-COMMENT_COLS = ("Comment", "Value", "Device", "名称", "值")
+FOOTPRINT_COLS = ("Footprint", "封装", "Package", "Supplier Footprint")
+COMMENT_COLS = ("Comment", "Value", "Device", "Manufacturer Part", "MPN", "Supplier Part", "LCSC Part", "名称", "值", "型号")
 SMD_COLS = ("SMD", "贴片", "IsSMD")
 
 LOW_TEMP_REFLOW_KEYWORDS = (
@@ -49,13 +49,14 @@ FALLBACK_THT_FOOTPRINT_TOKENS = (
     "DIP-",
     "-TH_",
 )
+LCSC_POGO_FP_RE = re.compile(r"(?:\bSMD-1_BD\d+(?:\.\d+)?-D\d+(?:\.\d+)?|\bYZ1604\d*)", re.IGNORECASE)
 FALLBACK_THT_PREFIXES = ("PG", "JX", "MH")
 DNP_MARKER_RE = re.compile(
     r"(?:^|[^A-Z0-9])(?:DNP|DNI|NO_POP|NOPOP|DO\s+NOT\s+POPULATE)(?:$|[^A-Z0-9])|不贴|空贴",
     re.IGNORECASE,
 )
 XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-DES_RANGE_RE = re.compile(r"^([A-Za-z_]+)(\d+)\s*[-~]\s*([A-Za-z_]*)(\d+)$")
+DES_SIDE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*[A-Za-z_]|[A-Za-z_])(\d+)$")
 
 
 @dataclass
@@ -115,10 +116,12 @@ def _collect_si_text_excluding_rph(el: ET.Element) -> str:
 
 
 def _resolve_first_sheet_path(zf: zipfile.ZipFile) -> str | None:
-    names = set(zf.namelist())
-    if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
+    lower_map = {n.lower(): n for n in zf.namelist()}
+    wb_key = lower_map.get("xl/workbook.xml")
+    rels_key = lower_map.get("xl/_rels/workbook.xml.rels")
+    if wb_key and rels_key:
         try:
-            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            rels_root = ET.fromstring(zf.read(rels_key))
             rid_to_target: dict[str, str] = {}
             for rel_el in rels_root:
                 if _local_tag(rel_el) == "Relationship":
@@ -128,18 +131,18 @@ def _resolve_first_sheet_path(zf: zipfile.ZipFile) -> str | None:
                         stripped_tgt = tgt.lstrip("/")
                         norm = (
                             posixpath.normpath(stripped_tgt)
-                            if stripped_tgt.startswith("xl/")
+                            if stripped_tgt.lower().startswith("xl/")
                             else posixpath.normpath(posixpath.join("xl", stripped_tgt))
                         )
-                        rid_to_target[rid] = norm
-            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+                        rid_to_target[rid] = norm.lower()
+            wb_root = ET.fromstring(zf.read(wb_key))
             for el in wb_root.iter():
                 if _local_tag(el) == "sheet":
                     for attr_k, attr_v in el.attrib.items():
                         if attr_k.endswith("id") and attr_v in rid_to_target:
-                            cand = rid_to_target[attr_v]
-                            if cand in names:
-                                return cand
+                            cand_low = rid_to_target[attr_v]
+                            if cand_low in lower_map:
+                                return lower_map[cand_low]
         except Exception:  # noqa: BLE001
             pass
 
@@ -147,7 +150,7 @@ def _resolve_first_sheet_path(zf: zipfile.ZipFile) -> str | None:
         return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
     sheet_candidates = sorted(
-        (n for n in names if n.startswith("xl/worksheets/") and n.endswith(".xml")),
+        (n for n in zf.namelist() if n.lower().startswith("xl/worksheets/") and n.lower().endswith(".xml")),
         key=_nat_key,
     )
     return sheet_candidates[0] if sheet_candidates else None
@@ -156,9 +159,11 @@ def _resolve_first_sheet_path(zf: zipfile.ZipFile) -> str | None:
 def _read_xlsx_table(path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """Read the first worksheet of an `.xlsx` workbook (Transitional or Strict OOXML) using stdlib only."""
     with zipfile.ZipFile(path, "r") as zf:
+        lower_map = {n.lower(): n for n in zf.namelist()}
         shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        ss_key = lower_map.get("xl/sharedstrings.xml")
+        if ss_key:
+            ss_root = ET.fromstring(zf.read(ss_key))
             for child in ss_root:
                 if _local_tag(child) == "si":
                     shared_strings.append(_collect_si_text_excluding_rph(child))
@@ -208,11 +213,17 @@ def _read_xlsx_table(path: Path) -> tuple[list[str], list[dict[str, str]]]:
 
     if not matrix:
         return [], []
-    raw_headers = [h.strip() for h in matrix[0]]
+    des_lows = {c.lower() for c in DESIGNATOR_COLS}
+    header_idx = 0
+    for idx_r in range(min(len(matrix), 10)):
+        if any(cell.strip().lower() in des_lows for cell in matrix[idx_r]):
+            header_idx = idx_r
+            break
+    raw_headers = [h.strip() for h in matrix[header_idx]]
     valid_cols = [(i, h) for i, h in enumerate(raw_headers) if h]
     fieldnames = [h for _, h in valid_cols]
     rows: list[dict[str, str]] = []
-    for r in matrix[1:]:
+    for r in matrix[header_idx + 1 :]:
         if not any(cell.strip() for cell in r):
             continue
         row_dict = {h: (r[i].strip() if i < len(r) else "") for i, h in valid_cols}
@@ -298,8 +309,25 @@ def _decode_csv_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def read_tabular_file(path: Path) -> tuple[list[str], list[dict[str, str]], str]:
+def _detect_csv_delimiter(line: str) -> str:
+    """Count unquoted TAB, semicolon, and comma delimiters so commas inside quotes never fool detection."""
+    in_quotes = False
+    counts = {"\t": 0, ";": 0, ",": 0}
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif not in_quotes and ch in counts:
+            counts[ch] += 1
+    if counts["\t"] > 0:
+        return "\t"
+    if counts[";"] > counts[","]:
+        return ";"
+    return ","
+
+
+def read_tabular_file(path: str | Path) -> tuple[list[str], list[dict[str, str]], str]:
     """Read `.csv`/`.tsv` (UTF-16LE/BE, UTF-8-SIG, UTF-8, GB18030; TAB/`;`/`,`) or `.xlsx`."""
+    path = Path(path)
     if path.suffix.lower() == ".xlsx":
         fields, rows = _read_xlsx_table(path)
         return fields, rows, ","
@@ -309,15 +337,19 @@ def read_tabular_file(path: Path) -> tuple[list[str], list[dict[str, str]], str]
     if not non_empty_lines:
         return [], [], ","
 
-    first_line = non_empty_lines[0]
-    if "\t" in first_line:
-        delimiter = "\t"
-    elif first_line.count(";") > first_line.count(","):
-        delimiter = ";"
-    else:
-        delimiter = ","
+    des_lows = {c.lower() for c in DESIGNATOR_COLS}
+    header_idx = 0
+    for idx_l in range(min(len(non_empty_lines), 10)):
+        delim_cand = _detect_csv_delimiter(non_empty_lines[idx_l])
+        cells = next(csv.reader([non_empty_lines[idx_l]], delimiter=delim_cand), [])
+        if any(c.strip().lower() in des_lows for c in cells):
+            header_idx = idx_l
+            break
 
-    trimmed_text = "\n".join(non_empty_lines)
+    header_line = non_empty_lines[header_idx]
+    delimiter = _detect_csv_delimiter(header_line)
+
+    trimmed_text = "\n".join(non_empty_lines[header_idx:])
     reader = csv.DictReader(io.StringIO(trimmed_text), delimiter=delimiter)
     fieldnames = [f.strip() for f in (reader.fieldnames or []) if f is not None and f.strip()]
     rows: list[dict[str, str]] = []
@@ -339,6 +371,15 @@ def _pick_col(row: dict[str, str], candidates: tuple[str, ...]) -> str:
     return ""
 
 
+def _collect_cols(row: dict[str, str], candidates: tuple[str, ...]) -> list[str]:
+    cand_lows = {c.lower() for c in candidates}
+    out: list[str] = []
+    for k, v in row.items():
+        if k and k.strip().lower() in cand_lows and v and v.strip():
+            out.append(v.strip())
+    return out
+
+
 def _parse_smd_flag(val: str) -> bool | None:
     s = val.strip().lower()
     if not s:
@@ -351,7 +392,18 @@ def _parse_smd_flag(val: str) -> bool | None:
 
 
 def _is_comp_low_temp_or_non_smt(comp: ComponentMeta) -> bool:
-    blob = " ".join([comp.footprint, comp.value, comp.manufacturer_part, comp.device_name]).upper()
+    if is_dnp_component_attrs(comp.add_into_bom, comp.value, comp.attrs):
+        return True
+    blob = " ".join(
+        [
+            comp.footprint,
+            comp.value,
+            comp.manufacturer_part,
+            comp.device_name,
+            str(comp.attrs.get("Comment") or ""),
+            str(comp.attrs.get("Name") or ""),
+        ]
+    ).upper()
     if any(tok in blob for tok in LOW_TEMP_REFLOW_KEYWORDS):
         return True
     if DNP_MARKER_RE.search(blob) or comp.value.strip().upper() == "NC":
@@ -365,39 +417,54 @@ def _exclusion_reason(
 ) -> str | None:
     des = _pick_col(row, DESIGNATOR_COLS)
     fp = _pick_col(row, FOOTPRINT_COLS).upper()
-    raw_comment = _pick_col(row, COMMENT_COLS)
-    raw_value = str(row.get("Value", "") or "")
-    raw_device = str(row.get("Device", "") or "")
-    comment = " ".join(filter(None, [raw_comment, raw_value, raw_device])).upper()
+    text_fields = _collect_cols(row, COMMENT_COLS)
+    comment = " ".join(text_fields).upper()
     smd_flag = _parse_smd_flag(_pick_col(row, SMD_COLS))
     comp = comp_map.get(des)
 
     comp_blob = ""
     if comp is not None:
-        if not comp.add_into_bom or not comp.add_into_pcb or comp.mount_type == "DNP":
+        if (
+            not comp.add_into_bom
+            or not comp.add_into_pcb
+            or comp.mount_type == "DNP"
+            or is_dnp_component_attrs(comp.add_into_bom, comp.value, comp.attrs)
+        ):
             return "DNP / non-populated (authoritative EDA metadata)"
-        comp_blob = " ".join([comp.footprint, comp.value, comp.manufacturer_part, comp.device_name]).upper()
+        comp_blob = " ".join(
+            [
+                comp.footprint,
+                comp.value,
+                comp.manufacturer_part,
+                comp.device_name,
+                str(comp.attrs.get("Comment") or ""),
+                str(comp.attrs.get("Name") or ""),
+            ]
+        ).upper()
 
     combined_text = f"{fp} {comment} {comp_blob}".strip()
-    is_nc_marker = (
-        raw_comment.strip().upper() == "NC"
-        or raw_value.strip().upper() == "NC"
-        or (comp is not None and comp.value.strip().upper() == "NC")
+    is_nc_marker = any(tf.strip().upper() == "NC" for tf in text_fields) or (
+        comp is not None and comp.value.strip().upper() == "NC"
     )
     if DNP_MARKER_RE.search(combined_text) or is_nc_marker:
         return "DNP marker in Comment/Value"
 
-    if smd_flag is False:
-        return f"Native CPL SMD=No ({fp or des})"
-
     if any(tok in combined_text for tok in LOW_TEMP_REFLOW_KEYWORDS):
         return f"Low-temp reflow-sensitive connector ({fp or comment})"
 
+    # Authoritative EDA pad/hole classification takes precedence over native CPL `SMD=No`
+    # so hybrid SMD+THT connectors (e.g. 16P SMD USB-C with THT shield legs) stay in CPL_SMT_ONLY!
     if comp is not None:
         if comp.mount_type == "THT":
             return f"THT pad/drill geometry in EDA project ({comp.footprint or des})"
         if comp.mount_type == "SMD":
             return None
+
+    if smd_flag is False:
+        return f"Native CPL SMD=No ({fp or des})"
+
+    if LCSC_POGO_FP_RE.search(combined_text):
+        return f"Spring pogo pin footprint/MPN ({fp or des})"
 
     if smd_flag is True:
         return None
@@ -419,36 +486,44 @@ def _expand_designator_token(token: str) -> list[str]:
     t = token.strip()
     if not t:
         return []
-    m = DES_RANGE_RE.match(t)
-    if m:
-        prefix = m.group(1)
-        end_prefix = m.group(3)
-        if end_prefix and end_prefix.upper() != prefix.upper():
-            return [t]
-        start_s, end_s = m.group(2), m.group(4)
-        start, end = int(start_s), int(end_s)
-        pad_width = len(start_s) if start_s.startswith("0") and len(start_s) == len(end_s) else 0
-        if 0 <= end - start <= 500:
-            if pad_width:
-                return [f"{prefix}{i:0{pad_width}d}" for i in range(start, end + 1)]
-            return [f"{prefix}{i}" for i in range(start, end + 1)]
+    parts = re.split(r"\s*[-~]\s*", t, maxsplit=1)
+    if len(parts) == 2:
+        m_left = DES_SIDE_RE.match(parts[0])
+        if m_left:
+            prefix, start_s = m_left.group(1), m_left.group(2)
+            end_s: str | None = None
+            if re.fullmatch(r"\d+", parts[1]):
+                end_s = parts[1]
+            else:
+                m_right = DES_SIDE_RE.match(parts[1])
+                if m_right and m_right.group(1).upper() == prefix.upper():
+                    end_s = m_right.group(2)
+            if end_s is not None:
+                start, end = int(start_s), int(end_s)
+                pad_width = len(start_s) if start_s.startswith("0") and len(start_s) == len(end_s) else 0
+                if 0 <= end - start <= 500:
+                    if pad_width:
+                        return [f"{prefix}{i:0{pad_width}d}" for i in range(start, end + 1)]
+                    return [f"{prefix}{i}" for i in range(start, end + 1)]
     return [t]
 
 
 def _extract_bom_smd_designators(
     bom_path: Path,
     comp_map: dict[str, ComponentMeta],
-) -> set[str]:
-    """Independently derive expected active SMD designators from BOM (never circularly subtracting CPL exclusions!)."""
+) -> tuple[set[str], list[str]]:
+    """Independently derive expected active SMD designators (and any duplicates) from BOM."""
     _, bom_rows, _ = read_tabular_file(bom_path)
     smd_set: set[str] = set()
+    duplicates: list[str] = []
     for r in bom_rows:
         des_field = _pick_col(r, DESIGNATOR_COLS)
         fp = _pick_col(r, FOOTPRINT_COLS).upper()
-        val = _pick_col(r, COMMENT_COLS).upper()
+        text_fields = _collect_cols(r, COMMENT_COLS)
+        val_blob = " ".join(text_fields).upper()
         smd_col = _parse_smd_flag(_pick_col(r, SMD_COLS))
-        row_blob = f"{fp} {val}"
-        if DNP_MARKER_RE.search(row_blob) or val.strip() == "NC" or smd_col is False:
+        row_blob = f"{fp} {val_blob}".strip()
+        if DNP_MARKER_RE.search(row_blob) or any(tf.strip().upper() == "NC" for tf in text_fields):
             continue
 
         normalized_des = re.sub(r"\s*([-~])\s*", r"\1", des_field)
@@ -463,9 +538,14 @@ def _extract_bom_smd_designators(
                         and comp.add_into_pcb
                         and comp.mount_type == "SMD"
                         and not _is_comp_low_temp_or_non_smt(comp)
+                        and not any(tok in row_blob for tok in LOW_TEMP_REFLOW_KEYWORDS)
                     ):
+                        if d in smd_set and d not in duplicates:
+                            duplicates.append(d)
                         smd_set.add(d)
                 else:
+                    if smd_col is False or LCSC_POGO_FP_RE.search(row_blob):
+                        continue
                     des_u = d.upper()
                     is_tht_prefix = any(
                         des_u.startswith(p) and len(des_u) > len(p) and des_u[len(p)].isdigit()
@@ -476,8 +556,10 @@ def _extract_bom_smd_designators(
                         and not any(tok in fp for tok in FALLBACK_THT_FOOTPRINT_TOKENS)
                         and not any(tok in row_blob for tok in LOW_TEMP_REFLOW_KEYWORDS)
                     ):
+                        if d in smd_set and d not in duplicates:
+                            duplicates.append(d)
                         smd_set.add(d)
-    return smd_set
+    return smd_set, duplicates
 
 
 def filter_cpl_to_smt_only(
@@ -489,7 +571,42 @@ def filter_cpl_to_smt_only(
 ) -> tuple[SmtFilterResult, GateResult]:
     """Audit raw CPL for THT/DNP contamination, reconcile 1:1 vs BOM/EDA, and emit `CPL_SMT_ONLY`."""
     src = Path(cpl_path).resolve()
-    fieldnames, rows, _ = read_tabular_file(src)
+    if not src.is_file():
+        empty_res = SmtFilterResult(raw_count=0, smt_only_rows=[], excluded_rows=[], fieldnames=[])
+        return empty_res, GateResult(
+            gate_id="G4-SMT-CPL",
+            title="Pure-SMT CPL Contamination & Reconciliation Audit",
+            status="FAIL",
+            hard_blocking=True,
+            findings=[
+                Finding(
+                    rule_id="SMT-00-MISSING-CPL",
+                    severity="P0",
+                    category="smt_input",
+                    message=f"Specified CPL file does not exist: {src}",
+                    location=str(src).replace("\\", "/"),
+                )
+            ],
+        )
+    try:
+        fieldnames, rows, _ = read_tabular_file(src)
+    except Exception as exc:  # noqa: BLE001
+        empty_res = SmtFilterResult(raw_count=0, smt_only_rows=[], excluded_rows=[], fieldnames=[])
+        return empty_res, GateResult(
+            gate_id="G4-SMT-CPL",
+            title="Pure-SMT CPL Contamination & Reconciliation Audit",
+            status="FAIL",
+            hard_blocking=True,
+            findings=[
+                Finding(
+                    rule_id="SMT-00-CORRUPT-CPL",
+                    severity="P0",
+                    category="smt_input",
+                    message=f"Failed to parse CPL file '{src.name}': {exc}",
+                    location=str(src).replace("\\", "/"),
+                )
+            ],
+        )
 
     comp_map: dict[str, ComponentMeta] = {}
     if snapshot is not None:
@@ -601,24 +718,48 @@ def filter_cpl_to_smt_only(
     if bom_path is not None:
         bp = Path(bom_path).resolve()
         if bp.is_file():
-            bom_smd_set = _extract_bom_smd_designators(bp, comp_map)
-            bom_smd_count = len(bom_smd_set)
-            if bom_smd_set != kept_set:
-                missing = sorted(bom_smd_set - kept_set)
-                extra = sorted(kept_set - bom_smd_set)
+            try:
+                bom_smd_set, bom_dups = _extract_bom_smd_designators(bp, comp_map)
+            except Exception as exc:  # noqa: BLE001
+                bom_smd_set, bom_dups = set(), []
                 reconcile_findings.append(
                     Finding(
-                        rule_id="SMT-03",
+                        rule_id="SMT-00-CORRUPT-BOM",
                         severity="P0",
-                        category="smt_reconcile",
-                        message=(
-                            f"BOM active SMD set ({len(bom_smd_set)}) != CPL_SMT_ONLY set ({len(kept_set)}); "
-                            f"missing_in_cpl={missing[:10]}, extra_in_cpl={extra[:10]}."
-                        ),
+                        category="smt_input",
+                        message=f"Failed to parse BOM file '{bp.name}': {exc}",
                         location=str(bp).replace("\\", "/"),
-                        evidence={"missing_in_cpl": missing, "extra_in_cpl": extra},
                     )
                 )
+            else:
+                bom_smd_count = len(bom_smd_set)
+                if bom_dups:
+                    reconcile_findings.append(
+                        Finding(
+                            rule_id="SMT-03",
+                            severity="P0",
+                            category="smt_reconcile",
+                            message=f"BOM contains duplicate active SMD designator(s): {bom_dups[:10]}.",
+                            location=str(bp).replace("\\", "/"),
+                            evidence={"duplicate_bom_designators": bom_dups},
+                        )
+                    )
+                if bom_smd_set != kept_set:
+                    missing = sorted(bom_smd_set - kept_set)
+                    extra = sorted(kept_set - bom_smd_set)
+                    reconcile_findings.append(
+                        Finding(
+                            rule_id="SMT-03",
+                            severity="P0",
+                            category="smt_reconcile",
+                            message=(
+                                f"BOM active SMD set ({len(bom_smd_set)}) != CPL_SMT_ONLY set ({len(kept_set)}); "
+                                f"missing_in_cpl={missing[:10]}, extra_in_cpl={extra[:10]}."
+                            ),
+                            location=str(bp).replace("\\", "/"),
+                            evidence={"missing_in_cpl": missing, "extra_in_cpl": extra},
+                        )
+                    )
         else:
             reconcile_findings.append(
                 Finding(

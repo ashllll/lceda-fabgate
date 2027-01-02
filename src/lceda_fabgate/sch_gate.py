@@ -25,13 +25,12 @@ from pathlib import Path
 from typing import Any
 
 from .models import Finding, GateResult
-from .wal_parser import ComponentMeta, ProjectSnapshot, WalDocument, WalSubDocument
+from .wal_parser import MULTIPART_DES_RE, ComponentMeta, ProjectSnapshot, WalDocument, WalSubDocument
 
 AUTO_NET_RE = re.compile(r"^\$\d+N\d+$", re.IGNORECASE)
 PLACEHOLDER_MPNS = {"", "-", "--", "NA", "N/A", "NC", "DNP", "TBD", "NONE", "NULL"}
 PROBE_ONLY_PREFIXES = ("TP", "FID", "MH", "MARK")
 SPLIT_GROUND_NETS = {"GND", "PGND", "AGND"}
-MULTIPART_DES_RE = re.compile(r"^([A-Za-z]+\d+)(?:\.\d+|[A-Za-z])$")
 
 
 @dataclass(frozen=True)
@@ -581,13 +580,31 @@ def _audit_collisions(doc: WalDocument) -> list[Finding]:
 def _audit_png_freshness(
     snapshot: ProjectSnapshot,
     sch_png_dir: str | Path | None,
-) -> list[Finding]:
+) -> tuple[list[Finding], list[Finding]]:
     """Check `SCH-PNG-FRESH-01`: exported schematic sheet PNGs must exist and have `mtime >= mtime(.esch2)`."""
-    if not sch_png_dir:
-        return []
-    pdir = Path(sch_png_dir).resolve()
-    if not pdir.is_dir():
-        return []
+    if sch_png_dir is None:
+        return [], []
+    raw_dir = str(sch_png_dir).strip()
+    if not raw_dir:
+        return [
+            Finding(
+                rule_id="SCH-PNG-FRESH-01",
+                severity="P0",
+                category="schematic_render_freshness",
+                message="Explicitly requested --sch-png-dir is empty.",
+            )
+        ], []
+    pdir = Path(raw_dir).resolve()
+    if not pdir.exists() or not pdir.is_dir():
+        return [
+            Finding(
+                rule_id="SCH-PNG-FRESH-01",
+                severity="P0",
+                category="schematic_render_freshness",
+                message=f"Schematic PNG directory '{raw_dir}' does not exist or is not a directory.",
+                location=str(pdir).replace("\\", "/"),
+            )
+        ], []
     pngs_by_stem = {p.stem.lower(): p for p in pdir.rglob("*.png") if p.is_file()}
     root = Path(snapshot.root_path)
     obs: list[Finding] = []
@@ -619,7 +636,7 @@ def _audit_png_freshness(
                     location=str(png_match).replace("\\", "/"),
                 )
             )
-    return obs
+    return [], obs
 
 
 def run_schematic_gate(
@@ -632,6 +649,17 @@ def run_schematic_gate(
     """Run Gate 2 schematic hygiene, BOM split, 5-unit grid, and SCH↔PCB sync checks."""
     findings: list[Finding] = []
     observations: list[Finding] = []
+
+    for err in snapshot.input_validation_errors():
+        findings.append(
+            Finding(
+                rule_id="SCH-WAL-01",
+                severity="P0",
+                category="invalid_project_input",
+                message=err,
+                location=snapshot.root_path,
+            )
+        )
 
     sch_docs = snapshot.sch_documents()
     net_obj_ids = {n.record_id for n in snapshot.sch_net_objects}
@@ -713,7 +741,9 @@ def run_schematic_gate(
 
     single_pin_findings = _find_single_pin_named_nets(snapshot)
     findings.extend(single_pin_findings)
-    observations.extend(_audit_png_freshness(snapshot, sch_png_dir))
+    png_p0, png_obs = _audit_png_freshness(snapshot, sch_png_dir)
+    findings.extend(png_p0)
+    observations.extend(png_obs)
 
     # Duplicate exact schematic designator check:
     # Distinct multi-unit symbols in EasyEDA Pro 4.1 share Designator="U1" ONLY when they belong to the
@@ -795,7 +825,7 @@ def run_schematic_gate(
     format_error_count = 0
     for fv in format_validate_results or []:
         if not fv.get("ok"):
-            err_cnt = max(int(fv.get("error_count", 1)), 1)
+            err_cnt = max(int(fv.get("error_count") or 1), 1)
             format_error_count += err_cnt
             findings.append(
                 Finding(

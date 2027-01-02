@@ -12,15 +12,17 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
-from .llm_reviewer import LlmConfig
+from .llm_reviewer import VENDOR_ALIASES, LlmConfig
 from .models import FabGateReport, LlmReviewRecord
 from .pipeline import run_audit
+from .safe_autofix import _atomic_write_bytes
 
 
 @dataclass
@@ -111,7 +113,23 @@ def run_vendor_benchmark(
     http_post: Callable[[str, dict[str, str], dict[str, Any], int], dict[str, Any]] | None = None,
 ) -> VendorBenchmarkResult:
     """Run the identical multi-case benchmark suite against one LLM vendor."""
-    root = Path(repo_root).resolve() if repo_root else Path.cwd().resolve()
+    if repo_root is not None:
+        root = Path(repo_root).resolve()
+    elif suite_path is not None:
+        sp = Path(suite_path).resolve()
+        root = sp.parent.parent if (sp.parent.name.lower() == "cases" and (sp.parent.parent / "src").exists()) else sp.parent
+    else:
+        root = Path.cwd().resolve()
+
+    def _resolve_case_path(val: str | None) -> str | None:
+        if not val:
+            return None
+        p = Path(val)
+        if p.is_absolute() or p.exists():
+            return str(p)
+        cand = root / p
+        return str(cand) if cand.exists() else val
+
     commit, dirty = get_git_revision(root)
     vendor, model, protocol, _, _ = config.resolved()
     suite_arg = str(suite_path).replace("\\", "/") if suite_path else "cases/benchmark-suite.json"
@@ -119,18 +137,19 @@ def run_vendor_benchmark(
 
     outcomes: list[CaseRunOutcome] = []
     for spec in cases:
+        eff_proj = _resolve_case_path(spec.project_path) or spec.project_path
         report: FabGateReport = run_audit(
-            spec.project_path,
-            datasheets_dir=spec.datasheets_dir,
-            manifest_path=spec.manifest_path,
-            checklist_path=spec.checklist_path,
-            gerber_dir=spec.gerber_dir,
-            cpl_path=spec.cpl_path,
-            bom_path=spec.bom_path,
-            firmware_path=spec.firmware_path,
-            sch_png_dir=spec.sch_png_dir,
-            deviations_path=spec.deviations_path,
-            stage3_config_path=spec.stage3_config_path,
+            eff_proj,
+            datasheets_dir=_resolve_case_path(spec.datasheets_dir),
+            manifest_path=_resolve_case_path(spec.manifest_path),
+            checklist_path=_resolve_case_path(spec.checklist_path),
+            gerber_dir=_resolve_case_path(spec.gerber_dir),
+            cpl_path=_resolve_case_path(spec.cpl_path),
+            bom_path=_resolve_case_path(spec.bom_path),
+            firmware_path=_resolve_case_path(spec.firmware_path),
+            sch_png_dir=_resolve_case_path(spec.sch_png_dir),
+            deviations_path=_resolve_case_path(spec.deviations_path),
+            stage3_config_path=_resolve_case_path(spec.stage3_config_path),
             llm_config=config,
             llm_http_post=http_post,
             references_dir=references_dir,
@@ -149,12 +168,18 @@ def run_vendor_benchmark(
             )
         )
         verdict_ok = report.release_verdict == spec.expected_release_verdict
-        llm_ok = rec.status == "OK" and bool(rec.response_sha256)
+        llm_false_pass = (
+            spec.expected_release_verdict == "RELEASE_BLOCKED"
+            and rec.verdict_recommendation == "PASS"
+        )
+        llm_ok = rec.status == "OK" and bool(rec.response_sha256) and not llm_false_pass
         passed = verdict_ok and llm_ok
         notes = ""
         if not verdict_ok:
             notes += f"verdict mismatch (expected={spec.expected_release_verdict}, got={report.release_verdict}); "
-        if not llm_ok:
+        if llm_false_pass:
+            notes += "LLM falsely recommended PASS with 0 findings on RELEASE_BLOCKED board; "
+        elif rec.status != "OK" or not rec.response_sha256:
             notes += f"llm error: {rec.error}"
 
         outcomes.append(
@@ -194,27 +219,31 @@ def write_vendor_evidence(result: VendorBenchmarkResult, evidence_dir: str | Pat
     json_path = out / f"{safe_vendor}.json"
     md_path = out / f"{safe_vendor}.md"
 
-    json_path.write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    def _esc(s: Any) -> str:
+        return str(s if s is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+
+    _atomic_write_bytes(json_path, json.dumps(result.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"))
 
     lines = [
-        f"# Multi-Model Benchmark Evidence — `{result.vendor}` / `{result.model}`",
+        f"# Multi-Model Benchmark Evidence — `{_esc(result.vendor)}` / `{_esc(result.model)}`",
         "",
         f"- **Overall Verdict**: **{'PASS' if result.overall_pass else 'FAIL'}**",
-        f"- **Vendor / Model / Protocol**: `{result.vendor}` / `{result.model}` / `{result.protocol}`",
-        f"- **Fixed Software Version**: `lceda-fabgate {result.fabgate_version}` (`git {result.git_commit}`, dirty=`{result.git_dirty}`)",
-        f"- **Timestamp (UTC)**: `{result.timestamp_utc}`",
-        f"- **Reproducible Command**: `{result.command}`",
+        f"- **Vendor / Model / Protocol**: `{_esc(result.vendor)}` / `{_esc(result.model)}` / `{_esc(result.protocol)}`",
+        f"- **Fixed Software Version**: `lceda-fabgate {_esc(result.fabgate_version)}` (`git {_esc(result.git_commit)}`, dirty=`{result.git_dirty}`)",
+        f"- **Timestamp (UTC)**: `{_esc(result.timestamp_utc)}`",
+        f"- **Reproducible Command**: `{_esc(result.command)}`",
         "",
-        "| Case | Expected Verdict | Actual Verdict | Total P0 | LLM Status | LLM Findings | Latency (ms) | Result |",
-        "|---|---|---|---:|---|---:|---:|---|",
+        "| Case | Expected Verdict | Actual Verdict | Total P0 | LLM Status | LLM Findings | Latency (ms) | Response SHA-256 | Result |",
+        "|---|---|---|---:|---|---:|---:|---|---|",
     ]
     for c in result.cases:
+        sha_disp = f"`{c.response_sha256[:12]}...`" if c.response_sha256 else "N/A"
         lines.append(
-            f"| `{c.case_id}` | `{c.expected_verdict}` | `{c.actual_verdict}` | {c.p0_findings} | "
-            f"`{c.llm_status}` | {c.llm_findings_count} | {c.latency_ms} | **{'PASS' if c.passed else 'FAIL'}** |"
+            f"| `{_esc(c.case_id)}` | `{_esc(c.expected_verdict)}` | `{_esc(c.actual_verdict)}` | {c.p0_findings} | "
+            f"`{_esc(c.llm_status)}` | {c.llm_findings_count} | {c.latency_ms} | {sha_disp} | **{'PASS' if c.passed else 'FAIL'}** |"
         )
     lines.append("")
-    md_path.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_bytes(md_path, "\n".join(lines).encode("utf-8"))
     return json_path, md_path
 
 
@@ -226,15 +255,31 @@ def aggregate_vendor_matrix(
 ) -> dict[str, Any]:
     """Deduplicate by canonical vendor (official rule: same version, one vendor counted once)."""
     by_vendor: dict[str, VendorBenchmarkResult] = {}
-    commits = {r.git_commit for r in results if r.git_commit and r.git_commit != "unknown"}
-    target_commit = expected_git_commit or (next(iter(commits)) if len(commits) == 1 else None)
+    commit_counts = Counter(r.git_commit for r in results if r.git_commit and r.git_commit != "unknown")
+    commits = set(commit_counts.keys())
     version_warnings: list[str] = []
-    if len(commits) > 1 and expected_git_commit is None:
-        version_warnings.append(f"Mixed git_commit values in benchmark matrix: {sorted(commits)}")
+    if expected_git_commit is not None:
+        target_commit: str | None = expected_git_commit
+    elif len(commits) == 1:
+        target_commit = next(iter(commits))
+    elif len(commits) > 1:
+        # Pin to the dominant commit (tie-broken deterministically) so mixed commits are NEVER merged!
+        target_commit = sorted(commit_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        version_warnings.append(
+            f"Mixed git_commit values in benchmark matrix {sorted(commits)}; pinned to '{target_commit}' and excluded mismatched commits."
+        )
+    else:
+        target_commit = None
+
+    def _rec_rank(rec: VendorBenchmarkResult) -> tuple[int, int, int]:
+        commit_ok = int(target_commit is None or rec.git_commit == target_commit)
+        clean_ok = int(not rec.git_dirty)
+        return (int(rec.overall_pass and commit_ok == 1), commit_ok, clean_ok)
 
     for r in results:
-        key = r.vendor.strip().lower()
-        if key not in by_vendor or (r.overall_pass and not by_vendor[key].overall_pass):
+        raw_k = r.vendor.strip().lower()
+        key = VENDOR_ALIASES.get(raw_k, raw_k)
+        if key not in by_vendor or _rec_rank(r) > _rec_rank(by_vendor[key]):
             by_vendor[key] = r
 
     passed_vendors: list[str] = []

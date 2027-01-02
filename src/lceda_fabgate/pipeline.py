@@ -18,7 +18,15 @@ from .models import Deviation, FabGateReport, Finding, GateResult, LlmReviewReco
 from .safe_autofix import apply_safe_autofix
 from .sch_gate import run_schematic_gate
 from .smt_filter import filter_cpl_to_smt_only
-from .wal_parser import SUPPORTED_DOC_SUFFIXES, _discover_project_doc_files, load_project, resolve_eprj3_root
+from .wal_parser import (
+    SUPPORTED_DOC_SUFFIXES,
+    _discover_project_doc_files,
+    _is_ignored_path,
+    load_project,
+    resolve_eprj3_root,
+)
+
+EXPECTED_PREVIEW_KEYS = {"pcb_2d_top", "pcb_3d_top", "pcb_3d_iso", "pcb_3d_bottom"}
 
 
 def load_deviations_file(path: str | Path | None, *, strict: bool = False) -> list[Deviation]:
@@ -31,24 +39,44 @@ def load_deviations_file(path: str | Path | None, *, strict: bool = False) -> li
             raise FileNotFoundError(f"Specified deviations file does not exist: {p}")
         return []
     raw = json.loads(p.read_text(encoding="utf-8"))
-    items = raw.get("deviations", raw) if isinstance(raw, dict) else raw
+    if isinstance(raw, dict):
+        if strict and "deviations" not in raw:
+            raise ValueError(f"Deviations JSON object missing 'deviations' array: {p}")
+        items = raw.get("deviations", [])
+    else:
+        items = raw
     if not isinstance(items, list):
         if strict:
             raise ValueError(f"Deviations file must contain a JSON list: {p}")
         return []
     result: list[Deviation] = []
-    for item in items:
-        if isinstance(item, dict):
-            result.append(
-                Deviation(
-                    rule_id=str(item.get("rule_id", "DEV-00")),
-                    location=str(item.get("location", "")),
-                    net=item.get("net"),
-                    measured_geometry=str(item.get("measured_geometry", "")),
-                    reason_unfixable=str(item.get("reason_unfixable", "")),
-                    retest_condition=str(item.get("retest_condition", "")),
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            if strict:
+                raise ValueError(f"Deviations entry [{idx}] must be a JSON object: {p}")
+            continue
+        rule_id = str(item.get("rule_id") or "").strip()
+        loc = str(item.get("location") or "").strip()
+        reason = str(item.get("reason_unfixable") or "").strip()
+        if strict:
+            if not rule_id:
+                raise ValueError(f"Deviations entry [{idx}] requires non-empty 'rule_id': {p}")
+            if not loc:
+                raise ValueError(
+                    f"Deviations entry [{idx}] for '{rule_id}' requires non-empty 'location' (blank wildcard waivers are forbidden): {p}"
                 )
+            if not reason:
+                raise ValueError(f"Deviations entry [{idx}] for '{rule_id}' requires non-empty 'reason_unfixable': {p}")
+        result.append(
+            Deviation(
+                rule_id=rule_id or "DEV-00",
+                location=loc,
+                net=item.get("net"),
+                measured_geometry=str(item.get("measured_geometry", "")),
+                reason_unfixable=reason,
+                retest_condition=str(item.get("retest_condition", "")),
             )
+        )
     return result
 
 
@@ -63,10 +91,13 @@ def _collect_format_validate_results(
         return results
     root, _, _ = resolve_eprj3_root(project_path)
     targets: list[Path] = []
-    if root.is_file() and root.suffix.lower() in SUPPORTED_DOC_SUFFIXES:
+    if root.is_file() and root.suffix.lower() in (SUPPORTED_DOC_SUFFIXES | {".ecfg"}):
         targets.append(root)
     elif root.is_dir():
         targets.extend(_discover_project_doc_files(root))
+        for ecfg in sorted(root.rglob("*.ecfg")):
+            if ecfg.is_file() and not _is_ignored_path(ecfg.relative_to(root).parts):
+                targets.append(ecfg)
     for t in targets:
         results.append(runner.format_validate(t, lenient=lenient))
     return results
@@ -134,14 +165,14 @@ def run_audit(
         manifest_path=manifest_path,
     )
     gates.append(g1)
-    if not datasheets_dir:
+    if not datasheets_dir and not manifest_path:
         unverified.append("Local datasheet directory not supplied; %PDF- coverage not verified.")
-    elif not Path(datasheets_dir).resolve().is_dir():
+    elif datasheets_dir and not Path(datasheets_dir).resolve().is_dir():
         unverified.append(f"Specified datasheet directory does not exist: {datasheets_dir}")
 
     # Gate 2: Schematic WAL Hygiene & BOM Split Gate
-    sch_fv = [r for r in fv_results if str(r.get("file", "")).lower().endswith(".esch2")]
-    pcb_fv = [r for r in fv_results if not str(r.get("file", "")).lower().endswith(".esch2")]
+    sch_fv = [r for r in fv_results if str(r.get("file", "")).lower().endswith((".esch2", ".ecfg"))]
+    pcb_fv = [r for r in fv_results if not str(r.get("file", "")).lower().endswith((".esch2", ".ecfg"))]
     g2 = run_schematic_gate(
         snapshot,
         format_validate_results=sch_fv if sch_fv else None,
@@ -165,6 +196,12 @@ def run_audit(
         if llm_rec.status != "OK":
             unverified.append(
                 f"Requested Stage 3 LLM review ({llm_rec.vendor}/{llm_rec.model}) failed: {llm_rec.error}"
+            )
+        elif llm_rec.verdict_recommendation == "NEEDS_VERIFICATION" or any(
+            f.category == "llm_unverified_risk" for f in llm_findings
+        ):
+            unverified.append(
+                f"Stage 3 LLM review ({llm_rec.vendor}/{llm_rec.model}) flagged unverified hardware risks requiring manual verification."
             )
 
     g3 = run_elec_mech_gate(
@@ -236,6 +273,9 @@ def run_audit(
         if eff_runner.available:
             try:
                 previews = eff_runner.export_2d_3d_previews(proj, export_previews_dir)
+                missing_prev = sorted(EXPECTED_PREVIEW_KEYS - set(previews.keys()))
+                if missing_prev:
+                    unverified.append(f"Incomplete 2D/3D preview export (missing {missing_prev}).")
             except Exception as exc:  # noqa: BLE001
                 unverified.append(f"2D/3D preview export failed: {exc}")
         else:
@@ -292,7 +332,8 @@ def run_autofix_pipeline(
         deviations_path=deviations_path,
         stage3_config_path=stage3_config_path,
         z_axis_specs=z_axis_specs,
-        llm_config=None,
+        llm_config=llm_config,
+        references_dir=references_dir,
         probe_eda=probe_eda,
         run_format_validate=run_format_validate,
         run_cold_reopen=False,
@@ -378,13 +419,13 @@ def run_autofix_pipeline(
                 )
             )
             g4_cam.status = "FAIL"
-    elif gerber_dir and after_gerber is None:
+    if gerber_dir and after_gerber is None:
         generic_msg = "Gerber/Excellon CAM directory not supplied; only PCB WAL rules checked."
         after_report.unverified_boundaries = [
             b for b in after_report.unverified_boundaries if b != generic_msg
         ]
         # Never silently drop non-autofixable Gerber P0s (e.g. CAM-05 via-in-mask, CAM-07-NPTH, CAM-08-SLOT)
-        # when offline autofix skips live Gerber re-export!
+        # when offline autofix skips live Gerber re-export OR when headless re-export fails!
         before_cam = next((g for g in before_report.gates if g.gate_id == "G4-CAM-DFM"), None)
         after_cam = next((g for g in after_report.gates if g.gate_id == "G4-CAM-DFM"), None)
         if before_cam is not None and after_cam is not None:
@@ -395,6 +436,7 @@ def run_autofix_pipeline(
                 "CAM-08-SLOT",
                 "CAM-03-HOTROD",
                 "CAM-00-MISSING-GERBER",
+                "CAM-00-EMPTY-GERBER",
             }
             existing_sigs = {(f.rule_id, f.location, f.message) for f in after_cam.findings}
             carried = 0
@@ -402,7 +444,10 @@ def run_autofix_pipeline(
                 if (
                     bf.severity == "P0"
                     and not bf.autofix_supported
-                    and bf.rule_id in gerber_only_rules
+                    and (
+                        bf.rule_id in gerber_only_rules
+                        or (bf.rule_id == "CAM-03" and bf.category.startswith("gerber_"))
+                    )
                     and (bf.rule_id, bf.location, bf.message) not in existing_sigs
                 ):
                     after_cam.findings.append(bf)

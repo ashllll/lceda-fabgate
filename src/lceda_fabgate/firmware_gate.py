@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .models import Finding, GateResult
-from .wal_parser import ProjectSnapshot, WalSubDocument
+from .wal_parser import MULTIPART_DES_RE, ComponentMeta, ProjectSnapshot, WalSubDocument
 
 XIAO_D_TO_GPIO: dict[str, dict[str, int]] = {
     "esp32s3": {
@@ -89,15 +89,24 @@ PIN_C_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 NON_I2C_YAML_PLATFORMS = {"modbus", "modbus_controller", "dallas", "dallas_temp", "uart", "ble_client"}
-YAML_PIN_KEYS = (
-    "pin|number|pin_a|pin_b|cs_pin|clk_pin|mosi_pin|miso_pin|dc_pin|reset_pin|"
+YAML_EXPANDER_KEYS = {"pcf8574", "pcf8575", "mcp23017", "mcp23008", "pca9554", "tca9554", "xl9535", "aw9523", "sn74hc595", "ch422g"}
+YAML_EXPLICIT_PIN_KEYS = (
+    "pin|pin_a|pin_b|cs_pin|clk_pin|mosi_pin|miso_pin|dc_pin|reset_pin|"
     "tx_pin|rx_pin|sda_pin|scl_pin|enable_pin|interrupt_pin|data_pin"
 )
 HIGH_RAIL_RE = re.compile(
-    r"^\+?(?:3V3|3\.3V|5V|1V8|1\.8V)(?:_|$)|^(?:VDD|VCC|5V_XIAO|XIAO_3V3)(?:_|$)",
+    r"^(?:\+?(?:3V3|3\.3V|5V|1V8|1\.8V)(?:_|$)|(?:EXT|MCU|SYS|XIAO|BUS)_?(?:3V3|3\.3V|5V|1V8)(?:_|$)|\+?(?:VDD33|VDD_?3V3|VCC_?3V3|VCC|VDD|5V_XIAO)(?:$|_(?!SPI\b)))",
     re.IGNORECASE,
 )
 GND_RAIL_SET = {"GND", "PGND", "AGND", "DGND", "VSS"}
+MCU_PART_KEYWORD_RE = re.compile(
+    r"(?:ESP32|ESP8266|STM32|GD32|CH32|RP2040|RP2350|NRF52|NRF53|XIAO|WROOM|WROVER|MINI-1|PICO|MCU)",
+    re.IGNORECASE,
+)
+NON_MCU_IC_PREFIX_RE = re.compile(
+    r"^(?:W25Q|GD25|MX25|IS25|AT24|24LC|PCA95|TCA95|PCF85|MCP23|CH340|CP210|FT232|USBLC|SRV05|TPS5|LM5|SGM6|ADS11|TMP10|SHT4)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -122,11 +131,11 @@ def _strip_line_comment(line: str, comment_prefix: str = "#") -> str:
 def _detect_family_from_text(text: str) -> tuple[str, bool]:
     low = text.lower()
     is_xiao = "xiao" in low
-    if "esp32c3" in low or "esp32-c3" in low:
+    if re.search(r"esp32[-_]?c3", low):
         return "esp32c3", is_xiao
-    if "esp32c6" in low or "esp32-c6" in low:
+    if re.search(r"esp32[-_]?c6", low):
         return "esp32c6", is_xiao
-    if "esp32s3" in low or "esp32-s3" in low:
+    if re.search(r"esp32[-_]?s3", low):
         return "esp32s3", is_xiao
     return "generic", is_xiao
 
@@ -140,7 +149,9 @@ def _strip_all_comments(text: str, suffix: str) -> str:
 
 def _resolve_pin_token(raw_val: str, d_map: dict[str, int]) -> int | None:
     cleaned = raw_val.strip().strip("\"'").strip()
-    if cleaned.startswith("(") and cleaned.endswith(")"):
+    cleaned = re.sub(r"^static_cast<\s*[A-Za-z0-9_:]+\s*>\s*\((.*)\)$", r"\1", cleaned).strip()
+    cleaned = re.sub(r"^\(\s*[A-Za-z_][A-Za-z0-9_:]*\s*\)\s*", "", cleaned).strip()
+    while cleaned.startswith("(") and cleaned.endswith(")"):
         cleaned = cleaned[1:-1].strip()
     up = cleaned.upper()
     if up.startswith("XIAO_"):
@@ -149,12 +160,55 @@ def _resolve_pin_token(raw_val: str, d_map: dict[str, int]) -> int | None:
             return d_map[dx]
     if up in d_map:
         return d_map[up]
-    m_gpio = re.search(r"(?:GPIO_?NUM_?|GPIO|IO)_?(\d+)\b", up)
+    m_gpio = re.search(r"(?:^|(?<![A-Z0-9]))(?:GPIO_?NUM_?|GPIO|IO)_?(\d+)(?![A-Z0-9])", up)
     if m_gpio:
         return int(m_gpio.group(1))
-    if re.fullmatch(r"\d+", up):
-        return int(up)
+    m_int = re.fullmatch(r"(\d+)[UL]*", up)
+    if m_int:
+        return int(m_int.group(1))
     return None
+
+
+def _expand_yaml_substitutions(uncommented: str) -> str:
+    """Expand ESPHome `substitutions:` (`${var}` and `$var`) before scanning YAML sections."""
+    subs: dict[str, str] = {}
+    in_subs = False
+    for raw_ln in uncommented.splitlines():
+        if not raw_ln.strip():
+            continue
+        if not raw_ln[0].isspace() and raw_ln.strip().endswith(":"):
+            in_subs = raw_ln.strip()[:-1].strip().lower() == "substitutions"
+            continue
+        if in_subs:
+            m_kv = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*['\"]?([^'\"]*?)['\"]?\s*$", raw_ln)
+            if m_kv:
+                subs[m_kv.group(1)] = m_kv.group(2).strip()
+    if not subs:
+        return uncommented
+    out = uncommented
+    for _ in range(3):
+        prev = out
+        out = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: subs.get(m.group(1), m.group(0)), out)
+        out = re.sub(r"\$([A-Za-z_][A-Za-z0-9_]*)\b", lambda m: subs.get(m.group(1), m.group(0)), out)
+        if out == prev:
+            break
+    return out
+
+
+def _parse_flow_dict(flow_str: str) -> dict[str, str]:
+    inner = flow_str.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1]
+    res: dict[str, str] = {}
+    for part in inner.split(","):
+        if ":" not in part:
+            continue
+        k, v = part.split(":", 1)
+        ks = k.strip().strip("\"'")
+        vs = v.strip().strip("\"'")
+        if ks:
+            res[ks] = vs
+    return res
 
 
 def parse_firmware_spec(
@@ -189,7 +243,11 @@ def parse_firmware_spec(
         )
         if isinstance(obj, dict):
             if obj.get("board"):
-                spec.mcu_family, spec.is_xiao_carrier = _detect_family_from_text(str(obj["board"]))
+                b_fam, b_xiao = _detect_family_from_text(str(obj["board"]))
+                if b_fam != "generic":
+                    spec.mcu_family = b_fam
+                if b_xiao:
+                    spec.is_xiao_carrier = True
             d_map_json = XIAO_D_TO_GPIO.get(spec.mcu_family, XIAO_D_TO_GPIO["esp32s3"])
             for role, pin_val in (obj.get("pins") or {}).items():
                 g = _resolve_pin_token(str(pin_val), d_map_json)
@@ -224,6 +282,8 @@ def parse_firmware_spec(
     d_map = XIAO_D_TO_GPIO.get(spec.mcu_family, XIAO_D_TO_GPIO["esp32s3"])
 
     if suffix in {".yaml", ".yml"}:
+        expanded_yaml = _expand_yaml_substitutions(uncommented)
+        d_map = XIAO_D_TO_GPIO.get(_detect_family_from_text(expanded_yaml)[0], d_map)
         cur_id = "yaml_item"
         cur_platform = ""
         cur_section = ""
@@ -232,13 +292,30 @@ def parse_firmware_spec(
         cur_bus_scl: int | None = None
         cur_item_addr: int | None = None
         cur_item_dev = ""
+        pin_block_indent: int | None = None
+        pin_block_key = "pin"
+        pin_block_has_expander = False
+        pin_block_pending_num: int | None = None
         pin_key_re = re.compile(
-            rf"^(?:-\s*)?({YAML_PIN_KEYS})\s*:\s*['\"]?([A-Za-z0-9_]+)['\"]?\s*$",
+            rf"^(?:-\s*)?({YAML_EXPLICIT_PIN_KEYS})\s*:\s*(.*?)\s*$",
             re.IGNORECASE,
         )
 
+        def _flush_pin_block() -> None:
+            nonlocal pin_block_indent, pin_block_has_expander, pin_block_pending_num
+            if pin_block_indent is not None and pin_block_pending_num is not None and not pin_block_has_expander:
+                spec.gpios[pin_block_pending_num].append(f"{cur_id}.{pin_block_key}")
+                if pin_block_key.lower() == "sda_pin" and spec.i2c_sda_gpio is None:
+                    spec.i2c_sda_gpio = pin_block_pending_num
+                elif pin_block_key.lower() == "scl_pin" and spec.i2c_scl_gpio is None:
+                    spec.i2c_scl_gpio = pin_block_pending_num
+            pin_block_indent = None
+            pin_block_has_expander = False
+            pin_block_pending_num = None
+
         def _flush_item_addr() -> None:
             nonlocal cur_item_addr, cur_item_dev, cur_i2c_id
+            _flush_pin_block()
             if cur_item_addr is not None:
                 spec.i2c_addresses.append((cur_item_addr, cur_item_dev or cur_platform or cur_id))
                 spec.i2c_address_buses.append((cur_i2c_id or "default", cur_item_addr, cur_item_dev or cur_platform or cur_id))
@@ -252,9 +329,37 @@ def parse_firmware_spec(
                 spec.i2c_buses.append((cur_bus_sda, cur_bus_scl, cur_id))
                 cur_bus_sda, cur_bus_scl = None, None
 
-        for raw_ln in uncommented.splitlines():
+        for raw_ln in expanded_yaml.splitlines():
             if not raw_ln.strip():
                 continue
+            indent = len(raw_ln) - len(raw_ln.lstrip(" "))
+            if pin_block_indent is not None and indent <= pin_block_indent:
+                _flush_pin_block()
+
+            # Top-level `i2c: {sda: GPIO5, scl: GPIO6, id: bus_a}` inline flow mapping
+            if not raw_ln[0].isspace():
+                m_top_flow = re.match(r"^([A-Za-z0-9_]+)\s*:\s*(\{.*\})\s*$", raw_ln.strip())
+                if m_top_flow and m_top_flow.group(1).lower() == "i2c":
+                    _flush_item_addr()
+                    _flush_i2c_bus()
+                    cur_section = "i2c"
+                    fmap = _parse_flow_dict(m_top_flow.group(2))
+                    bid = fmap.get("id") or "i2c"
+                    bsda = _resolve_pin_token(fmap["sda"], d_map) if "sda" in fmap else None
+                    bscl = _resolve_pin_token(fmap["scl"], d_map) if "scl" in fmap else None
+                    if bsda is not None:
+                        if spec.i2c_sda_gpio is None:
+                            spec.i2c_sda_gpio = bsda
+                        spec.gpios[bsda].append(f"{bid}.sda")
+                    if bscl is not None:
+                        if spec.i2c_scl_gpio is None:
+                            spec.i2c_scl_gpio = bscl
+                        spec.gpios[bscl].append(f"{bid}.scl")
+                    if bsda is not None or bscl is not None:
+                        spec.i2c_buses.append((bsda, bscl, bid))
+                    cur_section = ""
+                    continue
+
             if not raw_ln[0].isspace() and raw_ln.strip().endswith(":"):
                 _flush_item_addr()
                 _flush_i2c_bus()
@@ -266,9 +371,39 @@ def parse_firmware_spec(
             ln = raw_ln.strip()
             if ln.startswith("-"):
                 _flush_item_addr()
+                cur_platform = ""
                 if cur_section == "i2c":
                     _flush_i2c_bus()
                     cur_id = f"i2c_{len(spec.i2c_buses)}"
+                    m_bus_flow = re.match(r"^-\s*(\{.*\})\s*$", ln)
+                    if m_bus_flow:
+                        fmap = _parse_flow_dict(m_bus_flow.group(1))
+                        bid = fmap.get("id") or cur_id
+                        bsda = _resolve_pin_token(fmap["sda"], d_map) if "sda" in fmap else None
+                        bscl = _resolve_pin_token(fmap["scl"], d_map) if "scl" in fmap else None
+                        if bsda is not None:
+                            if spec.i2c_sda_gpio is None:
+                                spec.i2c_sda_gpio = bsda
+                            spec.gpios[bsda].append(f"{bid}.sda")
+                        if bscl is not None:
+                            if spec.i2c_scl_gpio is None:
+                                spec.i2c_scl_gpio = bscl
+                            spec.gpios[bscl].append(f"{bid}.scl")
+                        if bsda is not None or bscl is not None:
+                            spec.i2c_buses.append((bsda, bscl, bid))
+                        continue
+
+            if pin_block_indent is not None and indent > pin_block_indent:
+                m_sub_k = re.match(r"^([A-Za-z0-9_]+)\s*:\s*(.*?)\s*$", ln)
+                if m_sub_k:
+                    sk = m_sub_k.group(1).lower()
+                    sv = m_sub_k.group(2).strip().strip("\"'")
+                    if sk in YAML_EXPANDER_KEYS:
+                        pin_block_has_expander = True
+                    elif sk == "number":
+                        pin_block_pending_num = _resolve_pin_token(sv, d_map)
+                continue
+
             m_plat = re.match(r"^(?:-\s*)?platform\s*:\s*['\"]?([A-Za-z0-9_]+)['\"]?", ln)
             if m_plat:
                 cur_platform = m_plat.group(1)
@@ -303,7 +438,26 @@ def parse_firmware_spec(
             m_pin = pin_key_re.match(ln)
             if m_pin:
                 key_name = m_pin.group(1)
-                g = _resolve_pin_token(m_pin.group(2), d_map)
+                rhs_val = m_pin.group(2).strip()
+                if not rhs_val:
+                    pin_block_indent = indent
+                    pin_block_key = key_name
+                    pin_block_has_expander = False
+                    pin_block_pending_num = None
+                    continue
+                if rhs_val.startswith("{") and rhs_val.endswith("}"):
+                    fmap = _parse_flow_dict(rhs_val)
+                    if not any(ek in {fk.lower() for fk in fmap} for ek in YAML_EXPANDER_KEYS):
+                        raw_num = fmap.get("number") or fmap.get("pin") or ""
+                        g = _resolve_pin_token(raw_num, d_map)
+                        if g is not None:
+                            spec.gpios[g].append(f"{cur_id}.{key_name}")
+                            if key_name.lower() == "sda_pin" and spec.i2c_sda_gpio is None:
+                                spec.i2c_sda_gpio = g
+                            elif key_name.lower() == "scl_pin" and spec.i2c_scl_gpio is None:
+                                spec.i2c_scl_gpio = g
+                    continue
+                g = _resolve_pin_token(rhs_val, d_map)
                 if g is not None:
                     spec.gpios[g].append(f"{cur_id}.{key_name}")
                     if key_name.lower() == "sda_pin" and spec.i2c_sda_gpio is None:
@@ -320,21 +474,32 @@ def parse_firmware_spec(
 
         _flush_item_addr()
         _flush_i2c_bus()
+        if len(spec.i2c_buses) == 1:
+            sole_bus = spec.i2c_buses[0][2] or "default"
+            spec.i2c_address_buses = [
+                (sole_bus if bid == "default" else bid, addr, dev)
+                for bid, addr, dev in spec.i2c_address_buses
+            ]
         return spec
 
     # C / C++ / Arduino / ESP-IDF header & source parser (block comments already stripped)
     def _record_c_sym(sym_name: str, raw_rhs: str) -> None:
-        rhs = raw_rhs.strip()
-        if rhs.startswith("(") and rhs.endswith(")"):
+        rhs = raw_rhs.strip().rstrip(",").strip()
+        while rhs.startswith("(") and rhs.endswith(")"):
             rhs = rhs[1:-1].strip()
         up_sym = sym_name.upper()
-        if ("ADDR" in up_sym or "ADDRESS" in up_sym) and re.fullmatch(r"0x[0-9A-Fa-f]+|\d+", rhs):
-            addr_v = int(rhs, 0)
+        m_hex_or_int = re.fullmatch(r"(0x[0-9A-Fa-f]+|\d+)[UuLl]*", rhs)
+        if ("ADDR" in up_sym or "ADDRESS" in up_sym) and m_hex_or_int:
+            addr_v = int(m_hex_or_int.group(1), 0)
             if 0x03 <= addr_v <= 0x77:
                 spec.i2c_addresses.append((addr_v, sym_name))
             return
 
-        explicit_pin_rhs = bool(re.match(r"^(?:GPIO_?NUM_\d+|GPIO\d+|XIAO_D\d+|D\d+)$", rhs, re.IGNORECASE))
+        cleaned_cast = re.sub(r"^\(\s*[A-Za-z_][A-Za-z0-9_:]*\s*\)\s*", "", rhs).strip()
+        cleaned_cast = re.sub(r"^static_cast<\s*[A-Za-z0-9_:]+\s*>\s*\((.*)\)$", r"\1", cleaned_cast).strip()
+        explicit_pin_rhs = bool(
+            re.match(r"^(?:GPIO_?NUM_\d+|GPIO\d+|XIAO_D\d+|D\d+)$", cleaned_cast, re.IGNORECASE)
+        )
         if not explicit_pin_rhs:
             if NON_PIN_C_SYM_RE.search(up_sym) or not PIN_C_TOKEN_RE.search(up_sym):
                 return
@@ -348,19 +513,28 @@ def parse_firmware_spec(
         elif re.search(r"(?:^|_)SCL(?:_|$)", up_sym):
             spec.i2c_scl_gpio = g
 
+    in_enum = False
     for raw_ln in uncommented.splitlines():
         ln = raw_ln.strip()
         if not ln:
             continue
+        if re.match(r"^(?:typedef\s+)?enum(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\{?", ln):
+            in_enum = "{" in ln or not ln.endswith(";")
+        if in_enum:
+            for enum_item in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^,}]+)", ln):
+                _record_c_sym(enum_item.group(1), enum_item.group(2))
+            if "}" in ln:
+                in_enum = False
+            continue
         m_def = re.match(
-            r"^#define\s+([A-Za-z_][A-Za-z0-9_]*)\s+(\(?[A-Za-z0-9_]+\)?)\s*$",
+            r"^#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s+(.+?)\s*$",
             ln,
         )
         if m_def:
             _record_c_sym(m_def.group(1), m_def.group(2))
             continue
         m_ce = re.match(
-            r"^(?:static\s+)?(?:constexpr|const)\s+(?:int|uint8_t|uint16_t|uint32_t|int32_t|gpio_num_t|auto)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\(?[A-Za-z0-9_]+\)?)\s*;",
+            r"^(?:(?:static|inline|extern)\s+)*(?:constexpr|const)\s+(?:unsigned\s+)?(?:int|short|long|byte|uint8_t|uint16_t|uint32_t|int32_t|gpio_num_t|PinName|auto)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+)\s*;",
             ln,
         )
         if m_ce:
@@ -438,6 +612,8 @@ def _extract_hardware_gpio_nets(
         for pad in snapshot.placed_pads:
             if not pad.designator.upper().startswith(("PG", "TP")):
                 continue
+            if populated_des and pad.designator not in populated_des:
+                continue
             nu = (pad.net_name or "").upper()
             for tok, gnum in XIAO_ESP32S3_BACKSIDE_GPIO.items():
                 if tok in nu:
@@ -462,11 +638,38 @@ def _extract_hardware_gpio_nets(
                 sch_symbols[k] = v
     symbols.update(sch_symbols)
 
+    def _comp_blob(c: ComponentMeta) -> str:
+        return " ".join([c.manufacturer_part, c.value, c.device_name, c.footprint]).strip()
+
+    def _is_non_mcu_peripheral(c: ComponentMeta) -> bool:
+        for token in (c.manufacturer_part, c.value, c.device_name):
+            if token and NON_MCU_IC_PREFIX_RE.search(token.strip()):
+                return True
+        return False
+
+    has_explicit_mcu_comp = any(
+        c.designator.upper().startswith(("U", "IC", "MCU", "MOD"))
+        and MCU_PART_KEYWORD_RE.search(_comp_blob(c))
+        and not _is_non_mcu_peripheral(c)
+        for c in list(snapshot.sch_components) + list(snapshot.authoritative_components())
+    )
+
+    auth_by_des = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
+
     for comp in snapshot.sch_components:
         if not comp.designator.upper().startswith(("U", "IC", "MCU", "MOD")) or not comp.symbol_uuid:
             continue
+        if _is_non_mcu_peripheral(comp):
+            continue
+        if has_explicit_mcu_comp and not MCU_PART_KEYWORD_RE.search(_comp_blob(comp)):
+            continue
+        eff_des = comp.designator
+        if eff_des not in pads_by_des:
+            m_mp = MULTIPART_DES_RE.match(eff_des)
+            if m_mp and m_mp.group(1) in pads_by_des:
+                eff_des = m_mp.group(1)
         sdoc = symbols.get(comp.symbol_uuid)
-        if sdoc is None or comp.designator not in pads_by_des:
+        if sdoc is None or eff_des not in pads_by_des:
             continue
         pin_num_by_id: dict[str, str] = {}
         pin_name_by_id: dict[str, str] = {}
@@ -480,14 +683,20 @@ def _extract_hardware_gpio_nets(
             elif k == "pin name":
                 pin_name_by_id[pid] = v
         for pid, pname in pin_name_by_id.items():
-            m = re.search(r"\b(?:GPIO|IO)_?(\d+)\b", pname, re.IGNORECASE)
+            m = re.search(r"(?:^|(?<![A-Za-z0-9]))(?:GPIO|IO)_?(\d+)(?![A-Za-z0-9])", pname, re.IGNORECASE)
             pnum = pin_num_by_id.get(pid, "")
-            if m and pnum in pads_by_des[comp.designator]:
-                gpio_to_net.setdefault(int(m.group(1)), pads_by_des[comp.designator][pnum])
+            if m and pnum in pads_by_des[eff_des]:
+                gpio_to_net.setdefault(int(m.group(1)), pads_by_des[eff_des][pnum])
 
     for pad in snapshot.placed_pads:
         if not pad.designator.upper().startswith(("U", "IC", "MCU", "MOD")):
             continue
+        acomp = auth_by_des.get(pad.designator)
+        if acomp is not None:
+            if _is_non_mcu_peripheral(acomp):
+                continue
+            if has_explicit_mcu_comp and not MCU_PART_KEYWORD_RE.search(_comp_blob(acomp)):
+                continue
         m = re.match(r"^(?:GPIO|IO)_?(\d+)$", pad.pad_num.strip(), re.IGNORECASE)
         if m:
             gpio_to_net.setdefault(int(m.group(1)), (pad.net_name or "").strip())
@@ -611,6 +820,41 @@ def _audit_strapping_pins(
                     category="firmware_strapping",
                     message=f"{mcu_family.upper()} strapping pin GPIO9 (net '{net9}') has permanent pull-down/tie {pd9} (forces Download Boot).",
                     net=net9,
+                    evidence={"gpio": 9, "pulldown_sources": pd9},
+                )
+            )
+        net8 = gpio_to_net.get(8, "")
+        pd8 = _pull_sources_to_gnd(net8)
+        if pd8:
+            findings.append(
+                Finding(
+                    rule_id="FW-STRAPPING-01",
+                    severity="P0",
+                    category="firmware_strapping",
+                    message=(
+                        f"{mcu_family.upper()} strapping pin GPIO8 (net '{net8}') has permanent pull-down/tie {pd8} to GND "
+                        "(GPIO8 must be HIGH at reset for valid SPI/Download Boot; see Datasheet §3.3)."
+                    ),
+                    net=net8,
+                    evidence={"gpio": 8, "pulldown_sources": pd8},
+                )
+            )
+        net2 = gpio_to_net.get(2, "")
+        pd2 = _pull_sources_to_gnd(net2)
+        if pd2:
+            is_hard_tie2 = any(s.startswith("DIRECT_TIE") for s in pd2)
+            target_list = findings if is_hard_tie2 else observations
+            target_list.append(
+                Finding(
+                    rule_id="FW-STRAPPING-01",
+                    severity="P0" if is_hard_tie2 else "P1",
+                    category="firmware_strapping",
+                    message=(
+                        f"{mcu_family.upper()} strapping pin GPIO2 (net '{net2}') is pulled/tied to GND via {pd2} "
+                        "(Datasheet §3.3 requires GPIO2 HIGH / pulled up during reset to prevent boot glitch)."
+                    ),
+                    net=net2,
+                    evidence={"gpio": 2, "pulldown_sources": pd2},
                 )
             )
 
@@ -622,6 +866,25 @@ def run_firmware_gate(
     firmware_path: str | Path,
 ) -> GateResult:
     """Run Gate 3B (`G3B-FIRMWARE`) hardware-to-firmware GPIO, I²C & strapping parity check."""
+    inv_errors = snapshot.input_validation_errors()
+    if inv_errors:
+        return GateResult(
+            gate_id="G3B-FIRMWARE",
+            title="Hardware ↔ Firmware Pin & Strapping Alignment Gate",
+            status="FAIL",
+            hard_blocking=True,
+            findings=[
+                Finding(
+                    rule_id="FW-00-INVALID-PROJECT",
+                    severity="P0",
+                    category="invalid_project_input",
+                    message=err,
+                    location=snapshot.root_path,
+                )
+                for err in inv_errors
+            ],
+        )
+
     p = Path(firmware_path).resolve()
     if not p.is_file():
         return GateResult(

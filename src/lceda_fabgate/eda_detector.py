@@ -115,15 +115,43 @@ def _candidate_paths() -> list[tuple[str, str, Path, bool]]:
         except ImportError:
             pass
     elif sys_name == "darwin":
-        mac_map = [
-            ("lceda-pro", "mainland", Path("/Applications/JLCEDA-Pro.app/Contents/MacOS/lceda-pro")),
-            ("easyeda-pro", "international", Path("/Applications/EasyEDA-Pro.app/Contents/MacOS/easyeda-pro")),
-        ]
-        for dist, edition, p in mac_map:
-            _add(dist, edition, p, False)
+        app_roots = [Path("/Applications")]
+        try:
+            home_apps = Path.home() / "Applications"
+            if home_apps.is_absolute():
+                app_roots.append(home_apps)
+        except Exception:  # noqa: BLE001
+            pass
+        mac_rel_map = (
+            ("lceda-pro", "mainland", "嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"),
+            ("lceda-pro", "mainland", "嘉立创EDA专业版.app/Contents/MacOS/LCEDA-Pro"),
+            ("lceda-pro", "mainland", "LCEDA-Pro.app/Contents/MacOS/LCEDA-Pro"),
+            ("lceda-pro", "mainland", "JLCEDA-Pro.app/Contents/MacOS/lceda-pro"),
+            ("lceda-pro", "mainland", "JLCEDA Pro.app/Contents/MacOS/lceda-pro"),
+            ("lceda-pro", "mainland", "JLCEDA Pro.app/Contents/MacOS/LCEDA-Pro"),
+            ("easyeda-pro", "international", "EasyEDA-Pro.app/Contents/MacOS/easyeda-pro"),
+            ("easyeda-pro", "international", "EasyEDA Pro.app/Contents/MacOS/EasyEDA-Pro"),
+            ("easyeda-pro", "international", "EasyEDA Pro.app/Contents/MacOS/easyeda-pro"),
+        )
+        for aroot in app_roots:
+            for dist, edition, rel_bin in mac_rel_map:
+                _add(dist, edition, aroot / rel_bin, False)
     else:
+        extra_linux_dirs: list[Path] = []
+        try:
+            local_bin = Path.home() / ".local" / "bin"
+            if local_bin.is_absolute():
+                extra_linux_dirs.append(local_bin)
+        except Exception:  # noqa: BLE001
+            pass
+        linux_folders = {
+            "lceda-pro": ("/opt/lceda-pro", "/opt/JLCEDA Pro", "/opt/JLCEDA-Pro"),
+            "easyeda-pro": ("/opt/easyeda-pro", "/opt/EasyEDA Pro", "/opt/EasyEDA-Pro"),
+        }
         for dist, edition in DISTRIBUTIONS:
-            for prefix in (Path("/opt") / dist, Path("/usr/local/bin"), Path("/usr/bin")):
+            for ldir in linux_folders[dist]:
+                _add(dist, edition, Path(ldir) / dist, False)
+            for prefix in (Path("/usr/local/bin"), Path("/usr/bin"), *extra_linux_dirs):
                 _add(dist, edition, prefix / dist, False)
 
     return found
@@ -147,37 +175,107 @@ def _run_cli(executable: str, args: list[str], timeout: int = 20) -> tuple[int, 
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
-def _parse_json_envelope(text: str) -> dict[str, Any] | None:
+def _parse_json_envelope(text: str, *, require_ok: bool = False) -> dict[str, Any] | None:
     stripped = text.strip()
     if not stripped:
         return None
-    # 1. Try full-text JSON first so pretty-printed multi-line envelopes are never hijacked by an inner `{...}` line!
+
+    def _accept(obj: Any) -> bool:
+        if not isinstance(obj, dict):
+            return False
+        if require_ok:
+            return "ok" in obj and isinstance(obj.get("ok"), bool)
+        return True
+
+    # 1. Try full-text JSON first
     try:
         parsed = json.loads(stripped)
-        if isinstance(parsed, dict):
+        if _accept(parsed):
             return parsed
     except json.JSONDecodeError:
         pass
-    # 2. Scan top-level balanced JSON objects via JSONDecoder.raw_decode (handles Electron log prefix + pretty JSON!)
+
+    # 2. Scan ONLY top-level `{` at brace-depth 0 (respecting string quotes/escapes)
+    # so a truncated unclosed outer `{"ok":false,"meta":{"ok":true}}` NEVER yields its inner dict!
     decoder = json.JSONDecoder()
     candidates: list[dict[str, Any]] = []
-    idx = 0
-    while True:
-        brace = stripped.find("{", idx)
-        if brace == -1:
-            break
-        try:
-            obj, end_off = decoder.raw_decode(stripped[brace:])
-            if isinstance(obj, dict):
-                candidates.append(obj)
-                idx = brace + max(end_off, 1)
-                continue
-        except json.JSONDecodeError:
-            pass
-        idx = brace + 1
+    n = len(stripped)
+    i = 0
+    depth = 0
+    in_str = False
+    esc = False
+    while i < n:
+        ch = stripped[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "{":
+            if depth == 0:
+                try:
+                    obj, end_off = decoder.raw_decode(stripped[i:])
+                    if isinstance(obj, dict):
+                        candidates.append(obj)
+                        i += max(end_off, 1)
+                        continue
+                except json.JSONDecodeError:
+                    pass
+            depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            if depth > 0:
+                depth -= 1
+            i += 1
+            continue
+        i += 1
+
+    if require_ok:
+        ok_matches = [c for c in candidates if _accept(c)]
+        return ok_matches[-1] if ok_matches else None
     if candidates:
-        envelope_matches = [c for c in candidates if "ok" in c]
+        envelope_matches = [c for c in candidates if "ok" in c and isinstance(c.get("ok"), bool)]
         return envelope_matches[-1] if envelope_matches else candidates[-1]
+    return None
+
+
+def _fallback_read_installed_version(exe_path: Path) -> str | None:
+    """Read client semantic version (`4.1.x`) from `resources/app/version.txt`, `package.json`, or `version`."""
+    install_dir = exe_path.parent
+    version_files = (
+        install_dir / "resources" / "app" / "version.txt",
+        install_dir.parent / "Resources" / "app" / "version.txt",
+        install_dir / "version",
+    )
+    for vf in version_files:
+        if vf.is_file():
+            try:
+                raw_v = vf.read_text(encoding="utf-8", errors="replace").strip()
+                m = re.search(r"\b(\d+\.\d+\.\d+)\b", raw_v)
+                if m and parse_version_tuple(m.group(1)):
+                    return m.group(1)
+            except OSError:
+                continue
+    for pkg in (
+        install_dir / "resources" / "app" / "package.json",
+        install_dir.parent / "Resources" / "app" / "package.json",
+    ):
+        if pkg.is_file():
+            try:
+                pobj = json.loads(pkg.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(pobj, dict) and parse_version_tuple(str(pobj.get("version") or "")):
+                    return str(pobj["version"]).strip()
+            except Exception:  # noqa: BLE001
+                continue
     return None
 
 
@@ -204,11 +302,12 @@ def detect_eda_client(timeout: int = 20) -> EdaClientInfo:
             m = VERSION_RE.search(combined)
             if m:
                 version = m.group(1)
-            elif (exe_path.parent / "version").is_file():
-                raw_v = (exe_path.parent / "version").read_text(encoding="utf-8", errors="replace").strip()
-                if parse_version_tuple(raw_v):
-                    version = raw_v
+            else:
+                version = _fallback_read_installed_version(exe_path)
             cli_capable = rc == 0 and ("Usage:" in combined or "doctor" in combined)
+            if rc != 0:
+                diag = (err or out).strip().replace("\r", " ").replace("\n", " ")[:200]
+                warnings.append(f"CLI probe '{exe_path} --help' exited with rc={rc}: {diag or 'no output'}")
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"Failed probing {exe_path}: {exc}")
 
@@ -272,14 +371,14 @@ def probe_doctor(client: EdaClientInfo | None = None, timeout: int = 20) -> Doct
 
     try:
         _, doc_out, doc_err = _run_cli(info.executable, ["doctor"], timeout=timeout)
-        doc_json = _parse_json_envelope(doc_out) or _parse_json_envelope(doc_err)
+        doc_json = _parse_json_envelope(doc_out, require_ok=True) or _parse_json_envelope(doc_err, require_ok=True)
     except Exception as exc:  # noqa: BLE001
         return DoctorResult(ok=False, error=f"doctor failed: {exc}")
 
     mode_json: dict[str, Any] | None = None
     try:
         _, mode_out, mode_err = _run_cli(info.executable, ["mode", "query"], timeout=timeout)
-        mode_json = _parse_json_envelope(mode_out) or _parse_json_envelope(mode_err)
+        mode_json = _parse_json_envelope(mode_out, require_ok=True) or _parse_json_envelope(mode_err, require_ok=True)
     except Exception:  # noqa: BLE001
         mode_json = None
 

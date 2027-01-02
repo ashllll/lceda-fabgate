@@ -42,6 +42,7 @@ from .wal_parser import (
     WalDocument,
     WalSubDocument,
     _polygon_path_bbox_mil,
+    _decode_possible_json,
     compute_path_sha256,
     load_project,
     pad_dimensions_mm,
@@ -49,7 +50,11 @@ from .wal_parser import (
     resolve_eprj3_root,
 )
 
-FLOOD_GND_NETS = {"GND", "PGND", "DGND"}
+FLOOD_GND_NETS = {"GND", "PGND", "DGND", "AGND"}
+
+
+def _is_zombie_none_pad(pad: PlacedPad) -> bool:
+    return pad.pad_type == "NONE" and pad.width_mm <= 0.001 and pad.height_mm <= 0.001
 
 
 def _pad_requires_no_paste(pad: PlacedPad, comp: ComponentMeta | None) -> bool:
@@ -108,12 +113,12 @@ def verify_functional_contract_preserved(
     pad_multiset_before = Counter(
         (p.designator, p.pad_num, p.net_name, p.layer_id, p.has_real_hole)
         for p in before.placed_pads
-        if not p.is_free_pad and p.designator
+        if not p.is_free_pad and p.designator and not _is_zombie_none_pad(p)
     )
     pad_multiset_after = Counter(
         (p.designator, p.pad_num, p.net_name, p.layer_id, p.has_real_hole)
         for p in after.placed_pads
-        if not p.is_free_pad and p.designator
+        if not p.is_free_pad and p.designator and not _is_zombie_none_pad(p)
     )
     if pad_multiset_before != pad_multiset_after:
         raise RuntimeError(
@@ -132,7 +137,7 @@ def verify_functional_contract_preserved(
         (p.designator, p.pad_num, p.record_id): p for p in after.placed_pads if not p.is_free_pad
     }
     for bp in before.placed_pads:
-        if bp.is_free_pad or bp.layer_id not in (1, 2):
+        if bp.is_free_pad or bp.layer_id not in (1, 2) or _is_zombie_none_pad(bp):
             continue
         comp = before_comp_map.get(bp.designator)
         if _pad_requires_no_paste(bp, comp):
@@ -157,6 +162,14 @@ def _format_wal_line(header: dict[str, Any], payload: dict[str, Any] | None) -> 
     return f"{h_str}||{p_str}|"
 
 
+def _ensure_writable(file_path: Path) -> None:
+    try:
+        if file_path.exists() and not (file_path.stat().st_mode & stat.S_IWRITE):
+            os.chmod(file_path, stat.S_IWRITE)
+    except OSError:
+        pass
+
+
 def _atomic_write_bytes(file_path: Path, data: bytes) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     try:
@@ -164,6 +177,7 @@ def _atomic_write_bytes(file_path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        _ensure_writable(file_path)
         os.replace(tmp_name, file_path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
@@ -222,6 +236,10 @@ def _write_scoped_doc_edits(
         out_lines.extend(before_line[main_start_line])
     if eof_appends:
         out_lines.extend(eof_appends)
+
+    for k in range(len(out_lines) - 1):
+        if "||" in out_lines[k] and not out_lines[k].rstrip().endswith("|"):
+            out_lines[k] = out_lines[k].rstrip() + "|"
 
     _atomic_write_bytes(file_path, ("\n".join(out_lines) + "\n").encode("utf-8"))
 
@@ -358,6 +376,10 @@ def _build_cloned_nopaste_footprint_block(
     for rec in fp_sub.records:
         rt = rec.record_type.upper()
         p = copy.deepcopy(rec.payload)
+        if rt == "PAD":
+            zw, zh, zpt = pad_dimensions_mm(p)
+            if zpt == "NONE" and zw <= 0.001 and zh <= 0.001:
+                continue
         if drop_all_paste_fills and rt in ("FILL", "POLY") and p.get("layerId") in (7, 8):
             continue
         if rt == "PAD" and (pad_ids_to_close is None or rec.record_id in pad_ids_to_close):
@@ -636,6 +658,45 @@ def _fix_pcb_document(
                 )
             )
 
+    # 1B-pre. Embedded FOOTPRINT zero-size padType="NONE" zombie pads (CAM-07)
+    tombstoned_fp_pad_ids: set[str] = set()
+    fp_users_by_uuid: dict[str, list[str]] = defaultdict(list)
+    for pad in doc_placed_pads:
+        if not pad.is_free_pad and pad.footprint_uuid and pad.designator:
+            if pad.designator not in fp_users_by_uuid[pad.footprint_uuid]:
+                fp_users_by_uuid[pad.footprint_uuid].append(pad.designator)
+    for fp_uuid, fp_sub in sorted(footprints.items()):
+        sd_idx = fp_sub.doc_index
+        for pad_rec in fp_sub.by_type("PAD"):
+            zw_mm, zh_mm, zptype = pad_dimensions_mm(pad_rec.payload)
+            if zptype == "NONE" and zw_mm <= 0.001 and zh_mm <= 0.001:
+                sub_tickets[sd_idx] = max(sub_tickets.get(sd_idx, 1), fp_sub.max_ticket + 1)
+                nh = copy.deepcopy(pad_rec.header)
+                nh["ticket"] = sub_tickets[sd_idx]
+                sub_tickets[sd_idx] += 1
+                subdoc_appends[sd_idx].append(_format_wal_line(nh, None))
+                tombstoned_fp_pad_ids.add(pad_rec.record_id)
+                actions.append(
+                    AutofixAction(
+                        fix_id="FIX-ZOMBIE-PAD",
+                        rule_id="CAM-07",
+                        target_file=doc.source_file,
+                        record_id=pad_rec.record_id,
+                        designator=",".join(fp_users_by_uuid.get(fp_uuid, [])) or None,
+                        description=f"Emitted WAL tombstone to remove zero-size padType='NONE' zombie pad in FOOTPRINT '{fp_uuid}'.",
+                        before={"padType": zptype},
+                        after=None,
+                    )
+                )
+    if tombstoned_fp_pad_ids:
+        for pn_rec in doc.by_type("PAD_NET"):
+            raw_pn_id = _decode_possible_json(pn_rec.record_id)
+            if isinstance(raw_pn_id, list) and len(raw_pn_id) >= 4 and str(raw_pn_id[3]) in tombstoned_fp_pad_ids:
+                nh = copy.deepcopy(pn_rec.header)
+                nh["ticket"] = main_ticket
+                main_ticket += 1
+                main_lines.append(_format_wal_line(nh, None))
+
     # 1B. Free top-level PAD fixes inside main PCB sub-document (CAM-07 zombie + legacy free THT/DNP pads)
     for rec in doc.by_type("PAD"):
         p = rec.payload
@@ -753,7 +814,7 @@ def _fix_pcb_document(
             key=_gnd_sort_key,
         )
 
-        non_gnd_boxes: list[tuple[int, tuple[float, float, float, float] | None]] = []
+        non_gnd_boxes: list[tuple[int, float, tuple[float, float, float, float] | None]] = []
         for rec in non_gnd + gnd_pours:
             p = rec.payload
             net = str(p.get("netName") or p.get("net") or "").strip()
@@ -782,16 +843,29 @@ def _fix_pcb_document(
                 cur_ord = int(p[ord_key])
                 new_ord = cur_ord
                 pbbox = _polygon_path_bbox_mil(p.get("path"))
+                parea = _pour_bbox_area(rec)
                 if net.upper() not in FLOOD_GND_NETS:
                     while new_ord in used_orders:
                         new_ord += 1
-                    non_gnd_boxes.append((new_ord, pbbox))
+                    non_gnd_boxes.append((new_ord, parea, pbbox))
                 else:
-                    # Any GND/PGND pour overlapping a non-GND power pour MUST have higher order than it
+                    # Any flood GND/PGND/AGND pour larger than (or unboxed with) an overlapping non-GND pour MUST sit after it
                     overlapping_non_gnd = [
                         ng_ord
-                        for ng_ord, ng_bbox in non_gnd_boxes
-                        if (pbbox is None or ng_bbox is None or not (pbbox[2] < ng_bbox[0] or ng_bbox[2] < pbbox[0] or pbbox[3] < ng_bbox[1] or ng_bbox[3] < pbbox[1]))
+                        for ng_ord, ng_area, ng_bbox in non_gnd_boxes
+                        if (
+                            pbbox is None
+                            or ng_bbox is None
+                            or (
+                                parea >= ng_area
+                                and not (
+                                    pbbox[2] < ng_bbox[0]
+                                    or ng_bbox[2] < pbbox[0]
+                                    or pbbox[3] < ng_bbox[1]
+                                    or ng_bbox[3] < pbbox[1]
+                                )
+                            )
+                        )
                     ]
                     if overlapping_non_gnd and new_ord <= max(overlapping_non_gnd):
                         new_ord = max(overlapping_non_gnd) + 1
@@ -826,7 +900,9 @@ def _fix_pcb_document(
         p = rec.payload
         if p.get("layerId") != 4:
             continue
-        if rec.record_type.upper() == "ATTR" and not bool(p.get("valueVisible")):
+        if rec.record_type.upper() == "ATTR" and not (
+            bool(p.get("valueVisible")) or bool(p.get("keyVisible"))
+        ):
             continue
         if p.get("mirror") is True or p.get("isMirror") is True:
             nh = copy.deepcopy(rec.header)
@@ -920,6 +996,7 @@ def apply_safe_autofix(
         if copy_target.is_dir():
             _rmtree_force(copy_target)
         else:
+            _ensure_writable(copy_target)
             copy_target.unlink()
     copy_target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -929,11 +1006,21 @@ def apply_safe_autofix(
             copy_target,
             ignore=shutil.ignore_patterns(".git", ".work", "__pycache__"),
         )
+        for p_copied in copy_target.rglob("*"):
+            _ensure_writable(p_copied)
     else:
         shutil.copy2(src, copy_target)
+        _ensure_writable(copy_target)
 
     copy_before_sha = compute_path_sha256(copy_target)
     snapshot = load_project(copy_target)
+    inv_errors = snapshot.input_validation_errors()
+    if inv_errors:
+        if copy_target.is_dir():
+            _rmtree_force(copy_target)
+        else:
+            copy_target.unlink(missing_ok=True)
+        raise ValueError(inv_errors[0])
     comp_map = {c.designator: c for c in snapshot.authoritative_components() if c.designator}
 
     actions: list[AutofixAction] = []

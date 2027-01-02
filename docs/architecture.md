@@ -15,8 +15,8 @@ flowchart TD
         M1["eda_detector + cli_runner<br/>跨平台 lceda-pro 探测与无头冷重开闭环"]
         M2["wal_parser<br/>多 DOCHEAD WAL 折叠 (.eprj3/.epro2/.esch2/.epcb2)"]
         M3["datasheet_gate<br/>权威源回读 + %PDF- 魔数 + SHA-256 + pre_fab/post_fab"]
-        M4["sch_gate<br/>$xN* / BOM 拆行 / PIN2PAD / 7类碰撞 / PNG 新鲜度"]
-        M5["elec_mech_gate + firmware_gate<br/>Z 轴闭环 / 9 类电气反例 / GPIO·I2C·Strapping 对齐"]
+        M4["sch_gate<br/>$xN* / BOM 拆行 / PIN2PAD / 文本标签碰撞 / PNG 新鲜度"]
+        M5["elec_mech_gate + firmware_gate<br/>Z 轴闭环 / ELEC-01..03·05..09 电气反例（ELEC-04 由 Stage 3 手册复核）/ GPIO·I2C·Strapping 对齐"]
         M6["cam_dfm_gate + smt_filter<br/>RS-274X·Excellon·HotRod·NPTH + UTF-16/XLSX CPL 净化"]
         M7["safe_autofix + llm_reviewer + benchmark<br/>DOCHEAD 副本修复 + 功能合同熔断 + 14 厂商统一评测"]
     end
