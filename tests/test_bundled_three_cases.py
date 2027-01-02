@@ -39,12 +39,13 @@ def test_bundled_case2_pwm_fan_v5_detects_and_autofixes_all_whitelist_defects(tm
         checklist_path=c2 / "fabgate-checklist.json",
         stage3_config_path=c2 / "stage3-signoff.json",
         cpl_path=c2 / "manufacturing" / "PickAndPlace_XIAO_ESP32S3_PWM_Fan_Controller.csv",
+        firmware_path=c2 / "firmware.yaml",
         probe_eda=False,
         allow_pcb_auto_nets=True,
     )
     # Source untouched
     assert compute_path_sha256(c2 / "project") == src_sha
-    # Before had SCH-LB-11 + CAM-02 (shared DNP R10) + CAM-04 (NON_CONNECT + order) + CAM-06 (L4 mirror) + 23 THT CPL rows = 28 P0s!
+    # Before had SCH-LB-11 + CAM-02 (shared DNP R10) + CAM-04 (NON_CONNECT + order) + CAM-06 (L4 mirror) + 22 THT/pogo CPL rows = 27 P0s!
     assert before.release_verdict == "RELEASE_BLOCKED"
     assert before.total_p0_findings == 27
     # After autofix clears all 27 P0s to 0!
@@ -73,7 +74,28 @@ def test_bundled_case3_anomaly_injection_blocks_non_whitelist_risks(tmp_path: Pa
     assert after.total_p0_findings == 8
     assert after.autofix is not None
     assert after.autofix.fixed_p0_delta == 15
-    # Fake PDF, Z-axis H=8.5mm open circuit (MECH-01), $2N101, U2 EP, and stackup MUST remain blocked!
+    # Fake PDF, Z-axis H=8.5mm open circuit (MECH-01), $2N101, U2 EP,CAM-05, and stackup MUST remain blocked!
     assert after.release_verdict == "RELEASE_BLOCKED"
     remaining_rules = {f.rule_id for g in after.gates for f in g.findings}
-    assert {"DOC-01", "MECH-01", "SCH-NET-01", "CAM-03", "CAM-08"}.issubset(remaining_rules)
+    assert {"DOC-01", "MECH-01", "SCH-NET-01", "CAM-03", "CAM-05", "CAM-08"}.issubset(remaining_rules)
+
+    # Full README flow with firmware_bad.yaml: 27 -> 12 (delta = 15) and firmware alignment P0s remain blocked!
+    before_fw, after_fw = run_autofix_pipeline(
+        c3 / "project",
+        out_dir=tmp_path / "case3_fixed_fw",
+        datasheets_dir=c3 / "datasheets",
+        checklist_path=c3 / "fabgate-checklist.json",
+        stage3_config_path=c3 / "stage3-signoff.json",
+        gerber_dir=c3 / "gerber",
+        cpl_path=c3 / "cpl_raw.csv",
+        firmware_path=c3 / "firmware_bad.yaml",
+        deviations_path=c3 / "deviations.json",
+        probe_eda=False,
+    )
+    assert before_fw.total_p0_findings == 27
+    assert after_fw.total_p0_findings == 12
+    assert after_fw.autofix is not None
+    assert after_fw.autofix.fixed_p0_delta == 15
+    assert after_fw.release_verdict == "RELEASE_BLOCKED"
+    fw_remaining = {f.rule_id for g in after_fw.gates for f in g.findings}
+    assert {"FW-USB-PIN-01", "FW-I2C-ADDR-01", "FW-PIN-01"}.issubset(fw_remaining)

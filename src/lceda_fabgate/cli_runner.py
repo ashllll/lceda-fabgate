@@ -61,9 +61,13 @@ class EdaCliRunner:
         except OSError as exc:
             raise EdaCliError(f"Failed executing EasyEDA CLI: {exc}") from exc
 
-        parsed = _parse_json_envelope(out) or _parse_json_envelope(err)
+        parsed = _parse_json_envelope(out, require_ok=True) or _parse_json_envelope(err, require_ok=True)
         if parsed is None:
             raise EdaCliError(f"Non-JSON CLI response (rc={rc}): {(out or err).strip()[:300]}")
+        if rc != 0 and parsed.get("ok") is True:
+            nested_val = parsed.get("value")
+            if not (isinstance(nested_val, dict) and nested_val.get("ok") is False):
+                raise EdaCliError(f"CLI exited with non-zero rc={rc} despite ok=true envelope: {str(parsed)[:240]}")
         return parsed
 
     def format_validate(
@@ -248,7 +252,7 @@ for (let i = 0; i < 40; i++) {
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load in headless session');
 const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
-if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
+if (!projReady) throw new Error('dmt_Project.waitForReady timed out or returned false');
 
 const out = {
   version: eda.sys_Environment.getEditorCurrentVersion(),
@@ -275,7 +279,7 @@ for (const sch of schList) {
     const tabId = await eda.dmt_EditorControl.openDocument(page.uuid);
     if (!tabId) throw new Error('Failed to open schematic page: ' + (page.name || page.uuid));
     const ready = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
-    if (ready === false) throw new Error('Schematic page not ready: ' + (page.name || page.uuid));
+    if (!ready) throw new Error('Schematic page not ready: ' + (page.name || page.uuid));
     await eda.dmt_EditorControl.activateDocument(tabId);
     const res = await eda.sch_Drc.check(true, false, true);
     out.schCheckedCount += 1;
@@ -290,7 +294,7 @@ for (const pcb of pcbs) {
   const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);
   if (!tabId) throw new Error('Failed to open PCB document: ' + (pcb.name || pcb.uuid));
   const ready = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
-  if (ready === false) throw new Error('PCB document not ready: ' + (pcb.name || pcb.uuid));
+  if (!ready) throw new Error('PCB document not ready: ' + (pcb.name || pcb.uuid));
   await eda.dmt_EditorControl.activateDocument(tabId);
 
   let repourRes = true;
@@ -352,6 +356,9 @@ for (const pcb of pcbs) {
       detState = 'incomplete';
       detCount = -1;
     }
+  } else {
+    detState = 'unavailable';
+    detCount = -1;
   }
   if (detCount < 0) {
     out.pcbDetailedCount = -1;
@@ -376,6 +383,7 @@ return out;
 """.strip()
 
         self.cleanup_warnings.clear()
+        loc_str = str(project_path).replace("\\", "/")
         try:
             with self.headless_session(project_path) as sid:
                 val = self.invoke_js(sid, check_js, args={"repour": repour}, timeout_ms=120000)
@@ -391,8 +399,18 @@ return out;
                         severity="P0",
                         category="official_drc",
                         message=f"Headless cold-reopen verification failed: {exc}",
-                        location=str(project_path).replace("\\", "/"),
+                        location=loc_str,
                     )
+                ],
+                observations=[
+                    Finding(
+                        rule_id="CLI-CLEANUP-WARN",
+                        severity="P1",
+                        category="eda_cli_session",
+                        message=w,
+                        location=loc_str,
+                    )
+                    for w in self.cleanup_warnings
                 ],
             )
 
@@ -425,14 +443,20 @@ return out;
                     evidence={"schErrors": val["schErrors"]},
                 )
             )
-        if int(val.get("schExpectedCount") or 0) > 0 and int(val.get("schCheckedCount") or 0) == 0:
+        sch_expected = int(val.get("schExpectedCount") or 0)
+        sch_checked = int(val.get("schCheckedCount") or 0)
+        if sch_expected > 0 and sch_checked < sch_expected:
             findings.append(
                 Finding(
                     rule_id="CLI-ERC-02",
                     severity="P0",
                     category="official_erc",
-                    message="Project contains schematic pages but 0 pages completed native sch_Drc (fail-closed).",
+                    message=(
+                        f"Project expects {sch_expected} schematic page(s) but only {sch_checked} "
+                        "completed native sch_Drc (fail-closed)."
+                    ),
                     location=str(project_path).replace("\\", "/"),
+                    evidence={"schExpectedCount": sch_expected, "schCheckedCount": sch_checked},
                 )
             )
         if not val.get("pcbChecked"):
@@ -561,13 +585,13 @@ for (let i = 0; i < 40; i++) {
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load for manufacture export');
 const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
-if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
+if (!projReady) throw new Error('dmt_Project.waitForReady timed out');
 const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
 if (!pcbs.length) throw new Error('No PCB document found in project');
 const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
 if (!tabId) throw new Error('Failed to open PCB for manufacture export');
 const docReady = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
-if (docReady === false) throw new Error('PCB document did not become ready for manufacture export');
+if (!docReady) throw new Error('PCB document did not become ready for manufacture export');
 await eda.dmt_EditorControl.activateDocument(tabId);
 await sleep(400);
 if (eda.pcb_PrimitivePour && typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
@@ -620,6 +644,8 @@ return {
         out_dir: str | Path,
     ) -> dict[str, str]:
         """Export 2D finished preview and 3D render previews in an isolated disposable headless session."""
+        if not self.available:
+            raise EdaCliError("No supported EasyEDA Pro / JLCEDA Pro desktop CLI (>=4.1.70) available for preview export.")
         out = Path(out_dir).resolve()
         out.mkdir(parents=True, exist_ok=True)
         preview_js = """
@@ -639,18 +665,21 @@ for (let i = 0; i < 40; i++) {
 }
 if (!proj || !proj.uuid) throw new Error('Project failed to load for 2D/3D preview');
 const projReady = await eda.dmt_Project.waitForReady(proj.uuid, 30000);
-if (projReady === false) throw new Error('dmt_Project.waitForReady timed out');
+if (!projReady) throw new Error('dmt_Project.waitForReady timed out');
 const pcbs = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
 if (!pcbs.length) throw new Error('No PCB document found');
 const pcbTab = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
 if (!pcbTab) throw new Error('Failed to open PCB for preview');
-await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000);
+const pcbReady = await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000);
+if (!pcbReady) throw new Error('PCB document failed to become ready for preview');
 await eda.dmt_EditorControl.activateDocument(pcbTab);
 await sleep(300);
 
 let pcb2dTopB64 = null;
 const tab2d = await eda.dmt_EditorControl.openPcb2DPreview(pcbTab);
-await eda.dmt_EditorControl.waitForDocumentReady(tab2d, 30000).catch(() => false);
+if (!tab2d) throw new Error('openPcb2DPreview returned no tab handle');
+const ready2d = await eda.dmt_EditorControl.waitForDocumentReady(tab2d, 30000).catch(() => false);
+if (!ready2d) throw new Error('2D PCB preview tab failed to become ready');
 await eda.dmt_EditorControl.activateDocument(tab2d).catch(() => false);
 await sleep(1600);
 pcb2dTopB64 = await fileToB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab2d));
@@ -658,7 +687,9 @@ await eda.dmt_EditorControl.closeDocument(tab2d).catch(() => false);
 
 let pcb3dTopB64 = null, pcb3dIsoB64 = null, pcb3dBottomB64 = null;
 const tab3d = await eda.dmt_EditorControl.openPcb3DPreview(pcbTab);
-await eda.dmt_EditorControl.waitForDocumentReady(tab3d, 30000).catch(() => false);
+if (!tab3d) throw new Error('openPcb3DPreview failed (3D/WebGPU preview tab unavailable in headless environment)');
+const ready3d = await eda.dmt_EditorControl.waitForDocumentReady(tab3d, 30000).catch(() => false);
+if (!ready3d) throw new Error('3D PCB preview tab failed to become ready');
 await eda.dmt_EditorControl.activateDocument(tab3d).catch(() => false);
 let lastPt = -1;
 for (let i = 0; i < 14; i++) {

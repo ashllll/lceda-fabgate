@@ -42,7 +42,25 @@ IGNORED_DIR_EXACT = {"backup", "backups", "evidence", ".work", ".git", "__pycach
 MIL_TO_MM = 0.0254
 LIBRARY_DOC_TYPES = {"SYMBOL", "FOOTPRINT", "DEVICE", "BLOB", "PANEL_LIB"}
 TEMPLATE_TOKEN_RE = re.compile(r"=\{([^{}]+)\}")
+MULTIPART_DES_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*?\d+)(?:\.\d+|[A-Za-z])$")
+DNP_TEXT_RE = re.compile(
+    r"(?:(?:^|[^A-Z0-9_])(?:DNP|DNI|NO_?POP|DO\s+NOT\s+POPULATE)(?:$|[^A-Z0-9_])|不贴|空贴)",
+    re.IGNORECASE,
+)
 _JSON_DECODER = json.JSONDecoder()
+
+
+def is_dnp_component_attrs(add_into_bom: bool, value: str, attrs: dict[str, Any]) -> bool:
+    """Return True when BOM flag, MountType, Value, Comment, or Name marks component DNP."""
+    if not add_into_bom:
+        return True
+    explicit = str(attrs.get("MountType") or attrs.get("mountType") or "").strip().upper()
+    if explicit == "DNP":
+        return True
+    for text in (value, str(attrs.get("Comment") or ""), str(attrs.get("Name") or "")):
+        if text and DNP_TEXT_RE.search(text):
+            return True
+    return False
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -144,7 +162,10 @@ def _polygon_path_bbox_mil(path_obj: Any) -> tuple[float, float, float, float] |
                     rh = _safe_float(seq[i + 4])
                     xs.extend((rx, rx + rw))
                     ys.extend((ry, ry - rh))
-                    i += 5
+                    step = 5
+                    while i + step < n and step < 7 and isinstance(seq[i + step], (int, float)) and not isinstance(seq[i + step], bool):
+                        step += 1
+                    i += step
                 elif op in {"CIRCLE", "C"} and i + 3 < n:
                     cx = _safe_float(seq[i + 1])
                     cy = _safe_float(seq[i + 2])
@@ -194,6 +215,187 @@ def pad_has_real_hole(pad_payload: dict[str, Any]) -> bool:
     if isinstance(hole, (int, float)) and not isinstance(hole, bool):
         return float(hole) > 0.0
     return False
+
+
+def pad_hole_diameter_mm(pad_payload: dict[str, Any]) -> float:
+    """Return positive drill diameter/span in mm for a PAD hole, or 0.0 when none."""
+    hole = pad_payload.get("hole")
+    if isinstance(hole, dict):
+        best = 0.0
+        for k in ("width", "height", "diameter", "holeDiameter"):
+            v = _safe_float(hole.get(k), 0.0)
+            if v > best:
+                best = v
+        return best * MIL_TO_MM
+    if isinstance(hole, (int, float)) and not isinstance(hole, bool):
+        return max(0.0, float(hole)) * MIL_TO_MM
+    return 0.0
+
+
+def _polygon_path_points_mil(path_obj: Any) -> list[tuple[float, float]] | None:
+    """Approximate an EasyEDA Pro `FILL`/`POLY` path as a closed 2D polygon in mil."""
+    if not isinstance(path_obj, list) or not path_obj:
+        return None
+    if isinstance(path_obj[0], str):
+        op0 = path_obj[0].upper()
+        if op0 == "R" and len(path_obj) >= 5:
+            rx, ry = _safe_float(path_obj[1]), _safe_float(path_obj[2])
+            rw, rh = _safe_float(path_obj[3]), _safe_float(path_obj[4])
+            return [(rx, ry), (rx + rw, ry), (rx + rw, ry - rh), (rx, ry - rh)]
+        if op0 in {"CIRCLE", "C"} and len(path_obj) >= 4:
+            cx, cy, r = _safe_float(path_obj[1]), _safe_float(path_obj[2]), abs(_safe_float(path_obj[3]))
+            if r <= 0.0:
+                return None
+            return [
+                (cx + r * math.cos(2.0 * math.pi * k / 16.0), cy + r * math.sin(2.0 * math.pi * k / 16.0))
+                for k in range(16)
+            ]
+
+    pts: list[tuple[float, float]] = []
+
+    def _walk(seq: list[Any]) -> None:
+        i = 0
+        n = len(seq)
+        nums: list[float] = []
+
+        def _flush() -> None:
+            for j in range(0, len(nums) - 1, 2):
+                pts.append((nums[j], nums[j + 1]))
+            nums.clear()
+
+        while i < n:
+            item = seq[i]
+            if isinstance(item, list):
+                _flush()
+                _walk(item)
+                i += 1
+            elif isinstance(item, str):
+                _flush()
+                op = item.upper()
+                if op == "ARC" and i + 3 < n:
+                    sweep_deg = _safe_float(seq[i + 1])
+                    ex, ey = _safe_float(seq[i + 2]), _safe_float(seq[i + 3])
+                    if pts and abs(sweep_deg) > 1e-6:
+                        sx, sy = pts[-1]
+                        dx, dy = ex - sx, ey - sy
+                        chord = math.hypot(dx, dy)
+                        rad = math.radians(sweep_deg)
+                        half_s = math.sin(rad / 2.0)
+                        if chord > 1e-9 and abs(half_s) > 1e-6:
+                            radius = abs(chord / (2.0 * half_s))
+                            mx, my = (sx + ex) / 2.0, (sy + ey) / 2.0
+                            d_c = math.sqrt(max(0.0, radius * radius - (chord / 2.0) ** 2))
+                            nx, ny = -dy / chord, dx / chord
+                            sign = 1.0 if sweep_deg > 0 else -1.0
+                            if abs(sweep_deg) > 180.0:
+                                sign = -sign
+                            acx, acy = mx + sign * nx * d_c, my + sign * ny * d_c
+                            a0 = math.atan2(sy - acy, sx - acx)
+                            steps = max(4, int(math.ceil(abs(sweep_deg) / 30.0)))
+                            for st in range(1, steps):
+                                ang = a0 + rad * (st / steps)
+                                pts.append((acx + radius * math.cos(ang), acy + radius * math.sin(ang)))
+                    pts.append((ex, ey))
+                    i += 4
+                elif op == "R" and i + 4 < n:
+                    rx, ry = _safe_float(seq[i + 1]), _safe_float(seq[i + 2])
+                    rw, rh = _safe_float(seq[i + 3]), _safe_float(seq[i + 4])
+                    pts.extend([(rx, ry), (rx + rw, ry), (rx + rw, ry - rh), (rx, ry - rh)])
+                    step = 5
+                    while i + step < n and step < 7 and isinstance(seq[i + step], (int, float)) and not isinstance(seq[i + step], bool):
+                        step += 1
+                    i += step
+                elif op in {"CIRCLE", "C"} and i + 3 < n:
+                    cx, cy, r = _safe_float(seq[i + 1]), _safe_float(seq[i + 2]), abs(_safe_float(seq[i + 3]))
+                    if r > 0.0:
+                        pts.extend(
+                            (cx + r * math.cos(2.0 * math.pi * k / 16.0), cy + r * math.sin(2.0 * math.pi * k / 16.0))
+                            for k in range(16)
+                        )
+                    i += 4
+                else:
+                    i += 1
+            elif isinstance(item, (int, float)) and not isinstance(item, bool):
+                nums.append(float(item))
+                i += 1
+            else:
+                i += 1
+        _flush()
+
+    _walk(path_obj)
+    if len(pts) >= 3:
+        return pts
+    bbox = _polygon_path_bbox_mil(path_obj)
+    if bbox is not None and bbox[2] > bbox[0] and bbox[3] > bbox[1]:
+        return [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])]
+    return None
+
+
+def _clip_poly_to_oriented_rect_area_mil2(
+    poly: list[tuple[float, float]],
+    cx: float,
+    cy: float,
+    w_mil: float,
+    h_mil: float,
+    angle_deg: float,
+) -> float:
+    """Return clipped intersection area (in mil²) of `poly` inside an oriented rectangle."""
+    if len(poly) < 3 or w_mil <= 0.0 or h_mil <= 0.0:
+        return 0.0
+    rad = math.radians(-angle_deg)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+    pts = [((px - cx) * cos_a - (py - cy) * sin_a, (px - cx) * sin_a + (py - cy) * cos_a) for px, py in poly]
+    hw, hh = w_mil / 2.0, h_mil / 2.0
+
+    def _clip_edge(
+        in_pts: list[tuple[float, float]],
+        inside_fn: Callable[[tuple[float, float]], bool],
+        intersect_fn: Callable[[tuple[float, float], tuple[float, float]], tuple[float, float]],
+    ) -> list[tuple[float, float]]:
+        if not in_pts:
+            return []
+        out: list[tuple[float, float]] = []
+        s = in_pts[-1]
+        s_in = inside_fn(s)
+        for e in in_pts:
+            e_in = inside_fn(e)
+            if e_in:
+                if not s_in:
+                    out.append(intersect_fn(s, e))
+                out.append(e)
+            elif s_in:
+                out.append(intersect_fn(s, e))
+            s, s_in = e, e_in
+        return out
+
+    pts = _clip_edge(
+        pts,
+        lambda p: p[0] >= -hw,
+        lambda a, b: (-hw, a[1] + (b[1] - a[1]) * (-hw - a[0]) / (b[0] - a[0])) if abs(b[0] - a[0]) > 1e-12 else (-hw, a[1]),
+    )
+    pts = _clip_edge(
+        pts,
+        lambda p: p[0] <= hw,
+        lambda a, b: (hw, a[1] + (b[1] - a[1]) * (hw - a[0]) / (b[0] - a[0])) if abs(b[0] - a[0]) > 1e-12 else (hw, a[1]),
+    )
+    pts = _clip_edge(
+        pts,
+        lambda p: p[1] >= -hh,
+        lambda a, b: (a[0] + (b[0] - a[0]) * (-hh - a[1]) / (b[1] - a[1]), -hh) if abs(b[1] - a[1]) > 1e-12 else (a[0], -hh),
+    )
+    pts = _clip_edge(
+        pts,
+        lambda p: p[1] <= hh,
+        lambda a, b: (a[0] + (b[0] - a[0]) * (hh - a[1]) / (b[1] - a[1]), hh) if abs(b[1] - a[1]) > 1e-12 else (a[0], hh),
+    )
+    if len(pts) < 3:
+        return 0.0
+    acc = 0.0
+    for i in range(len(pts)):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % len(pts)]
+        acc += x1 * y2 - x2 * y1
+    return abs(acc) * 0.5
 
 
 def pad_dimensions_mm(pad_payload: dict[str, Any]) -> tuple[float, float, str]:
@@ -417,6 +619,7 @@ class PlacedPad:
     is_free_pad: bool = False
     footprint_paste_fill_count: int = 0
     overlapping_paste_fill_count: int = 0
+    overlapping_paste_fill_area_mm2: float = 0.0
     pad_angle: float = 0.0
     is_concentric_tht_pad: bool = False
     raw_payload: dict[str, Any] = field(default_factory=dict)
@@ -429,6 +632,8 @@ def _mark_concentric_tht_pads_and_infer_mount(pads: list[PlacedPad]) -> str:
       0 distinct non-hole SMD pads -> `"THT"`.
     - Hybrid reflow SMD connector (e.g. USB-C with 16 SMD signal pads + 4 THT shield legs):
       >=1 distinct non-hole SMD pads -> `"SMD"` (while hole/concentric pads still require 0 paste).
+    - Large SMD thermal Exposed Pads (`>= 2.0 mm²`) containing small (`<= 0.50 mm`) embedded
+      thermal via `PAD` primitives remain true SMD thermal pads (subject to `CAM-03` segmented paste).
     """
     hole_pads = [p for p in pads if p.layer_id == 12 or p.has_real_hole]
     if not hole_pads:
@@ -436,7 +641,11 @@ def _mark_concentric_tht_pads_and_infer_mount(pads: list[PlacedPad]) -> str:
 
     for p in pads:
         if p.layer_id in (1, 2) and not p.has_real_hole:
+            p_area = p.width_mm * p.height_mm
             for hp in hole_pads:
+                hp_diam = pad_hole_diameter_mm(hp.raw_payload)
+                if p_area >= 2.0 and 0.0 < hp_diam <= 0.50:
+                    continue
                 dist_mil = math.hypot(p.world_x_mil - hp.world_x_mil, p.world_y_mil - hp.world_y_mil)
                 same_num_close = bool(p.pad_num and p.pad_num == hp.pad_num and dist_mil <= 45.0)
                 if dist_mil <= 15.0 or same_num_close:
@@ -474,6 +683,32 @@ class ProjectSnapshot:
     def pcb_documents(self) -> list[WalDocument]:
         return [d for d in self.documents if d.doc_kind == "PCB"]
 
+    def input_validation_errors(self) -> list[str]:
+        """Return blocking input errors when loaded from an empty folder or non-EDA file."""
+        unknown_docs = [d for d in self.documents if d.doc_kind == "UNKNOWN"]
+        if unknown_docs:
+            return [
+                f"Unrecognized or malformed non-EDA file '{d.source_file}' "
+                f"(parsed_lines={d.parsed_lines}, malformed_lines={len(d.malformed_lines)})."
+                for d in unknown_docs
+            ]
+        if (
+            not self.documents
+            and self.manifest_path is None
+            and not (
+                self.sch_components
+                or self.sch_net_objects
+                or self.sch_sheet_frames
+                or self.pcb_components
+                or self.placed_pads
+                or self.pcb_nets
+            )
+        ):
+            return [
+                f"No EasyEDA Pro design documents (.esch2/.epcb2/.epan2/.epru) found in '{self.root_path}'."
+            ]
+        return []
+
     def authoritative_components(self) -> list[ComponentMeta]:
         """Return authoritative component list enriched with real PCB pad-hole mount types."""
         if not self.sch_components:
@@ -487,11 +722,10 @@ class ProjectSnapshot:
 
         enriched: list[ComponentMeta] = []
         seen_sch_des: set[str] = set()
-        multipart_re = re.compile(r"^([A-Za-z_]+\d+)(?:[A-Za-z]|\.\d+)$")
         for comp in self.sch_components:
             eff_des = comp.designator
             if eff_des and eff_des not in pcb_by_des:
-                m_mp = multipart_re.match(eff_des)
+                m_mp = MULTIPART_DES_RE.match(eff_des)
                 if m_mp and m_mp.group(1) in pcb_by_des:
                     eff_des = m_mp.group(1)
             if eff_des and eff_des in seen_sch_des:
@@ -502,7 +736,13 @@ class ProjectSnapshot:
             pcb = pcb_by_des.get(eff_des)
             pads = pads_by_des.get(eff_des, [])
             mount = comp.mount_type
-            if not comp.add_into_bom or mount == "DNP":
+            pcb_is_dnp = pcb is not None and (not pcb.add_into_bom or pcb.mount_type == "DNP")
+            if (
+                not comp.add_into_bom
+                or mount == "DNP"
+                or pcb_is_dnp
+                or is_dnp_component_attrs(comp.add_into_bom, comp.value, comp.attrs)
+            ):
                 mount = "DNP"
             elif pads:
                 inferred = _mark_concentric_tht_pads_and_infer_mount(pads)
@@ -516,29 +756,31 @@ class ProjectSnapshot:
             elif pcb is not None and pcb.mount_type in {"THT", "SMD", "DNP"}:
                 mount = pcb.mount_type
 
+            merged_attrs = dict(pcb.attrs) if pcb is not None else {}
+            merged_attrs.update(comp.attrs)
             enriched.append(
                 ComponentMeta(
                     record_id=comp.record_id,
                     source_file=comp.source_file,
-                    domain=comp.domain,
+                    domain="PCB" if pcb is not None else comp.domain,
                     designator=eff_des,
                     value=comp.value,
-                    supplier_part=comp.supplier_part,
-                    manufacturer_part=comp.manufacturer_part,
+                    supplier_part=comp.supplier_part or (pcb.supplier_part if pcb else ""),
+                    manufacturer_part=comp.manufacturer_part or (pcb.manufacturer_part if pcb else ""),
                     footprint=pcb.footprint if (pcb and pcb.footprint) else comp.footprint,
                     footprint_uuid=pcb.footprint_uuid if (pcb and pcb.footprint_uuid) else comp.footprint_uuid,
                     device_name=comp.device_name or (pcb.device_name if pcb else ""),
                     device_uuid=comp.device_uuid or (pcb.device_uuid if pcb else ""),
                     symbol_uuid=comp.symbol_uuid,
                     symbol_doc_type=comp.symbol_doc_type,
-                    add_into_bom=comp.add_into_bom,
+                    add_into_bom=comp.add_into_bom and (pcb.add_into_bom if pcb is not None else True),
                     add_into_pcb=comp.add_into_pcb,
                     mount_type=mount,
-                    x=pcb.x if (pcb and pcb.x is not None) else comp.x,
-                    y=pcb.y if (pcb and pcb.y is not None) else comp.y,
+                    x=pcb.x if (pcb and pcb.x is not None) else None,
+                    y=pcb.y if (pcb and pcb.y is not None) else None,
                     angle=pcb.angle if pcb else comp.angle,
                     layer_id=pcb.layer_id if pcb else comp.layer_id,
-                    attrs=dict(comp.attrs),
+                    attrs=merged_attrs,
                 )
             )
 
@@ -856,9 +1098,7 @@ def _infer_mount_type_heuristic(
     add_into_bom: bool,
     attrs: dict[str, Any],
 ) -> str:
-    if not add_into_bom or re.search(r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", value.upper()) or re.search(
-        r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", str(attrs.get("Comment", "")).upper()
-    ):
+    if is_dnp_component_attrs(add_into_bom, value, attrs):
         return "DNP"
     explicit = str(attrs.get("MountType") or attrs.get("mountType") or "").strip().upper()
     if explicit in {"SMD", "THT", "DNP"}:
@@ -1044,15 +1284,19 @@ def _transform_local_pad(
     return wx, wy
 
 
-def _extract_paste_fill_boxes(fp_sub: WalSubDocument) -> list[tuple[int, tuple[float, float, float, float] | None]]:
-    """Extract `(layer_id, local_bbox_mil_or_none)` for all paste FILL/POLY records in a footprint."""
-    boxes: list[tuple[int, tuple[float, float, float, float] | None]] = []
+def _extract_paste_fill_shapes(
+    fp_sub: WalSubDocument,
+) -> list[tuple[int, tuple[float, float, float, float] | None, list[tuple[float, float]] | None]]:
+    """Extract `(layer_id, local_bbox_mil, local_polygon_pts_mil)` for paste FILL/POLY records."""
+    shapes: list[tuple[int, tuple[float, float, float, float] | None, list[tuple[float, float]] | None]] = []
     for f in fp_sub.by_type("FILL") + fp_sub.by_type("POLY"):
         lid = f.payload.get("layerId")
         if lid in (7, 8):
-            bbox = _polygon_path_bbox_mil(f.payload.get("path"))
-            boxes.append((int(lid), bbox))
-    return boxes
+            path_obj = f.payload.get("path")
+            bbox = _polygon_path_bbox_mil(path_obj)
+            pts = _polygon_path_points_mil(path_obj)
+            shapes.append((int(lid), bbox, pts))
+    return shapes
 
 
 def _extract_pcb_entities(
@@ -1105,8 +1349,8 @@ def _extract_pcb_entities(
             if n:
                 nets.add(n)
 
-    fp_paste_fills: dict[str, list[tuple[int, tuple[float, float, float, float] | None]]] = {
-        fp_uuid: _extract_paste_fill_boxes(fp_sub) for fp_uuid, fp_sub in footprints.items()
+    fp_paste_fills = {
+        fp_uuid: _extract_paste_fill_shapes(fp_sub) for fp_uuid, fp_sub in footprints.items()
     }
 
     pcb_comps: list[ComponentMeta] = []
@@ -1194,20 +1438,23 @@ def _extract_pcb_entities(
                 lcy = _safe_float(pp.get("centerY"), 0.0)
                 wx, wy = _transform_local_pad(cx, cy, angle, comp_layer, lcx, lcy)
 
-                # Count paste FILLs overlapping THIS specific pad in footprint-local space
+                # Count paste FILLs overlapping THIS specific pad (and exact clipped area) in footprint-local space
                 target_paste_lid = 7 if raw_lid == 1 else (8 if raw_lid == 2 else None)
-                rot_local = int(round(pad_angle)) % 180 == 90
-                pw_mil = (h_mm if rot_local else w_mm) / MIL_TO_MM
-                ph_mil = (w_mm if rot_local else h_mm) / MIL_TO_MM
-                px1, px2 = lcx - max(pw_mil / 2.0, 1.0), lcx + max(pw_mil / 2.0, 1.0)
-                py1, py2 = lcy - max(ph_mil / 2.0, 1.0), lcy + max(ph_mil / 2.0, 1.0)
+                w_mil = w_mm / MIL_TO_MM
+                h_mil = h_mm / MIL_TO_MM
                 ov_cnt = 0
-                for flid, fbbox in fills:
+                ov_area_mm2 = 0.0
+                for flid, fbbox, fpts in fills:
                     if target_paste_lid is not None and flid != target_paste_lid:
                         continue
-                    if fbbox is None:
-                        ov_cnt += 1
-                    elif not (fbbox[2] < px1 or px2 < fbbox[0] or fbbox[3] < py1 or py2 < fbbox[1]):
+                    if fpts is not None and w_mil > 0.0 and h_mil > 0.0:
+                        clipped_mil2 = _clip_poly_to_oriented_rect_area_mil2(
+                            fpts, lcx, lcy, w_mil, h_mil, pad_angle
+                        )
+                        if clipped_mil2 > 1e-4:
+                            ov_cnt += 1
+                            ov_area_mm2 += clipped_mil2 * (MIL_TO_MM * MIL_TO_MM)
+                    elif fbbox is None:
                         ov_cnt += 1
 
                 pnum = str(pp.get("num") or "")
@@ -1241,6 +1488,7 @@ def _extract_pcb_entities(
                     is_free_pad=False,
                     footprint_paste_fill_count=fill_cnt,
                     overlapping_paste_fill_count=ov_cnt,
+                    overlapping_paste_fill_area_mm2=ov_area_mm2,
                     pad_angle=pad_angle,
                     raw_payload=pp,
                 )
@@ -1249,7 +1497,9 @@ def _extract_pcb_entities(
         inferred_pad_mount = _mark_concentric_tht_pads_and_infer_mount(comp_pads) if comp_pads else None
         placed_pads.extend(comp_pads)
 
-        if not add_into_bom or re.search(r"(?:^|[^A-Z0-9])DNP(?:$|[^A-Z0-9])", value.upper()):
+        if is_dnp_component_attrs(add_into_bom, value, merged) or is_dnp_component_attrs(
+            add_into_bom, value, dev_attrs
+        ):
             mount_type = "DNP"
         elif inferred_pad_mount is not None:
             mount_type = inferred_pad_mount

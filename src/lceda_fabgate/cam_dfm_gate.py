@@ -40,6 +40,7 @@ from .wal_parser import (
     _polygon_path_bbox_mil,
     _safe_float,
     is_copper_layer,
+    pad_hole_diameter_mm,
 )
 
 try:
@@ -58,7 +59,10 @@ POWER_POUR_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 SW_NET_RE = re.compile(r"(?:^|_)(?:SW\d*|LX\d*|PH\d*)(?:$|_)", re.IGNORECASE)
-FLOOD_GND_NETS = {"GND", "PGND", "DGND"}
+FLOOD_GND_NETS = {"GND", "PGND", "DGND", "AGND"}
+PROBE_FIDUCIAL_PREFIXES = ("TP", "FID", "MH", "MARK", "LOGO", "NT")
+NON_STRUCTURAL_LAYER_IDS = {3, 4, 5, 6, 7, 8, "3", "4", "5", "6", "7", "8"}
+EXCELLON_EXTS = {".DRL", ".XLN", ".TAP", ".NCD", ".DRD", ".EXC"}
 NON_GERBER_SKIP_EXTS = {
     ".PNG",
     ".JPG",
@@ -85,17 +89,85 @@ def _is_power_pour_net(net: str, name: str = "") -> bool:
     return bool(POWER_POUR_TOKEN_RE.search(u_net) or POWER_POUR_TOKEN_RE.search(u_name))
 
 
-def _effective_pad_size_mm(pad: PlacedPad, pcomp: ComponentMeta | None) -> tuple[float, float]:
+def _pad_world_angle_deg(pad: PlacedPad, pcomp: ComponentMeta | None) -> float:
     comp_angle = pcomp.angle if pcomp is not None else 0.0
     comp_layer = (pcomp.layer_id if pcomp and pcomp.layer_id else pad.layer_id) or 1
     local_angle = -pad.pad_angle if comp_layer == 2 else pad.pad_angle
-    total_deg = (comp_angle + local_angle) % 360.0
+    return (comp_angle + local_angle) % 360.0
+
+
+def _effective_pad_size_mm(pad: PlacedPad, pcomp: ComponentMeta | None) -> tuple[float, float]:
+    """Return world axis-aligned bounding box span `(aabb_w_mm, aabb_h_mm)` of `pad`."""
+    total_deg = _pad_world_angle_deg(pad, pcomp)
     rad = math.radians(total_deg)
     cos_t = abs(math.cos(rad))
     sin_t = abs(math.sin(rad))
     ew = pad.width_mm * cos_t + pad.height_mm * sin_t
     eh = pad.width_mm * sin_t + pad.height_mm * cos_t
     return ew, eh
+
+
+def _dist_point_to_oriented_rect_mm(
+    px: float,
+    py: float,
+    cx: float,
+    cy: float,
+    w_mm: float,
+    h_mm: float,
+    angle_deg: float,
+) -> float:
+    """Exact Euclidean distance from `(px, py)` to an oriented rectangle `(cx, cy, w_mm, h_mm, angle_deg)`."""
+    rad = math.radians(-angle_deg)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+    dx, dy = px - cx, py - cy
+    lx = dx * cos_a - dy * sin_a
+    ly = dx * sin_a + dy * cos_a
+    ox = max(0.0, abs(lx) - w_mm / 2.0)
+    oy = max(0.0, abs(ly) - h_mm / 2.0)
+    return math.hypot(ox, oy)
+
+
+def _oriented_rect_gap_mm(
+    ax: float,
+    ay: float,
+    aw: float,
+    ah: float,
+    a_deg: float,
+    bx: float,
+    by: float,
+    bw: float,
+    bh: float,
+    b_deg: float,
+) -> float:
+    """2D OBB minimum edge-to-edge Euclidean gap in mm between two oriented rectangular pads."""
+    ra, rb = math.radians(a_deg), math.radians(b_deg)
+    ca, sa = math.cos(ra), math.sin(ra)
+    cb, sb = math.cos(rb), math.sin(rb)
+    axes = ((ca, sa), (-sa, ca), (cb, sb), (-sb, cb))
+    dx, dy = bx - ax, by - ay
+    max_gap = -float("inf")
+    for ux, uy in axes:
+        proj_a = 0.5 * aw * abs(ca * ux + sa * uy) + 0.5 * ah * abs(-sa * ux + ca * uy)
+        proj_b = 0.5 * bw * abs(cb * ux + sb * uy) + 0.5 * bh * abs(-sb * ux + cb * uy)
+        gap = abs(dx * ux + dy * uy) - (proj_a + proj_b)
+        if gap > max_gap:
+            max_gap = gap
+    if max_gap <= 0.0:
+        return 0.0
+
+    def _corners(cx: float, cy: float, w: float, h: float, c: float, s: float) -> tuple[tuple[float, float], ...]:
+        hw, hh = w / 2.0, h / 2.0
+        return tuple(
+            (cx + lx * c - ly * s, cy + lx * s + ly * c)
+            for lx, ly in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
+        )
+
+    corners_a = _corners(ax, ay, aw, ah, ca, sa)
+    corners_b = _corners(bx, by, bw, bh, cb, sb)
+    return min(
+        *(_dist_point_to_oriented_rect_mm(px, py, bx, by, bw, bh, b_deg) for px, py in corners_a),
+        *(_dist_point_to_oriented_rect_mm(px, py, ax, ay, aw, ah, a_deg) for px, py in corners_b),
+    )
 
 
 def _segment_intersects_box(
@@ -178,13 +250,33 @@ def _min_dist_to_polygon_edges(px: float, py: float, pts: tuple[tuple[float, flo
         return float("inf")
     if n == 1:
         return math.hypot(px - pts[0][0], py - pts[0][1])
-    best = float("inf")
+    edges: list[tuple[float, float, float, float]] = []
     for i in range(n):
         ax, ay = pts[i]
         bx, by = pts[(i + 1) % n]
+        if math.hypot(bx - ax, by - ay) > 1e-6:
+            edges.append((ax, ay, bx, by))
+    best = float("inf")
+    used_any = False
+    for i, (ax, ay, bx, by) in enumerate(edges):
+        # Skip reversed zero-width keyhole bridge seams traversing the interior of a G36/G37 contour
+        is_keyhole_seam = any(
+            j != i
+            and math.hypot(ax - bx2, ay - by2) <= 1e-3
+            and math.hypot(bx - ax2, by - ay2) <= 1e-3
+            for j, (ax2, ay2, bx2, by2) in enumerate(edges)
+        )
+        if is_keyhole_seam:
+            continue
+        used_any = True
         d = _point_to_segment_dist(px, py, ax, ay, bx, by)
         if d < best:
             best = d
+    if not used_any:
+        for ax, ay, bx, by in edges:
+            d = _point_to_segment_dist(px, py, ax, ay, bx, by)
+            if d < best:
+                best = d
     return best
 
 
@@ -289,15 +381,122 @@ class GerberShape:
             )
         return True
 
+    def _clear_covers_box(self, c: GerberShape, bx1: float, by1: float, bx2: float, by2: float) -> bool:
+        test_pts = (
+            (bx1, by1),
+            (bx2, by1),
+            (bx2, by2),
+            (bx1, by2),
+            ((bx1 + bx2) / 2.0, (by1 + by2) / 2.0),
+        )
+        if not all(c._raw_contains_point(px, py, margin_mm=1e-5) for px, py in test_pts):
+            return False
+        if c.kind in ("REGION", "LOOP") and len(c.pts) >= 3 and (bx2 - bx1 > 2e-4) and (by2 - by1 > 2e-4):
+            sx1, sy1, sx2, sy2 = bx1 + 1e-4, by1 + 1e-4, bx2 - 1e-4, by2 - 1e-4
+            m = len(c.pts)
+            if any(
+                _segment_intersects_box(c.pts[k][0], c.pts[k][1], c.pts[(k + 1) % m][0], c.pts[(k + 1) % m][1], sx1, sy1, sx2, sy2)
+                for k in range(m)
+            ):
+                return False
+        return True
+
     def overlaps_box(self, bx1: float, by1: float, bx2: float, by2: float) -> bool:
         if not self._raw_overlaps_box(bx1, by1, bx2, by2):
             return False
         if self.cleared_by:
-            bcx, bcy = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
-            half_diag = math.hypot(bx2 - bx1, by2 - by1) / 2.0
-            if any(c._raw_contains_point(bcx, bcy, margin_mm=-half_diag) for c in self.cleared_by):
+            ix1, iy1 = max(self.x1, bx1), max(self.y1, by1)
+            ix2, iy2 = min(self.x2, bx2), min(self.y2, by2)
+            if ix2 < ix1 or iy2 < iy1:
+                return False
+            if any(self._clear_covers_box(c, ix1, iy1, ix2, iy2) for c in self.cleared_by):
                 return False
         return True
+
+    def overlaps_oriented_rect(
+        self,
+        cx: float,
+        cy: float,
+        w_mm: float,
+        h_mm: float,
+        angle_deg: float,
+    ) -> bool:
+        mod90 = angle_deg % 90.0
+        if mod90 < 1e-3 or (90.0 - mod90) < 1e-3:
+            rot90 = int(round(angle_deg)) % 180 == 90
+            rw, rh = (h_mm, w_mm) if rot90 else (w_mm, h_mm)
+            hw, hh = max(rw / 2.0, 0.04), max(rh / 2.0, 0.04)
+            return self.overlaps_box(cx - hw, cy - hh, cx + hw, cy + hh)
+
+        hw, hh = max(w_mm / 2.0, 0.04), max(h_mm / 2.0, 0.04)
+        rad = math.radians(angle_deg)
+        cos_t, sin_t = math.cos(rad), math.sin(rad)
+        aabb_hw = hw * abs(cos_t) + hh * abs(sin_t)
+        aabb_hh = hw * abs(sin_t) + hh * abs(cos_t)
+        if self.x2 < cx - aabb_hw or cx + aabb_hw < self.x1 or self.y2 < cy - aabb_hh or cy + aabb_hh < self.y1:
+            return False
+
+        hit = False
+        if self.kind == "FLASH_C":
+            hit = _dist_point_to_oriented_rect_mm(self.cx, self.cy, cx, cy, hw * 2.0, hh * 2.0, angle_deg) <= (
+                max(self.width_mm, self.height_mm) / 2.0
+            )
+        elif self.kind == "STROKE" and len(self.pts) >= 2:
+            r = self.stroke_r_mm
+            lpts = [
+                ((px - cx) * cos_t + (py - cy) * sin_t, -(px - cx) * sin_t + (py - cy) * cos_t)
+                for px, py in self.pts
+            ]
+            hit = any(
+                _segment_intersects_box(lpts[i][0], lpts[i][1], lpts[i + 1][0], lpts[i + 1][1], -hw - r, -hh - r, hw + r, hh + r)
+                for i in range(len(lpts) - 1)
+            )
+        else:
+            vpts = (
+                self.pts
+                if len(self.pts) >= 3
+                else ((self.x1, self.y1), (self.x2, self.y1), (self.x2, self.y2), (self.x1, self.y2))
+            )
+            lpts_t = tuple(
+                ((px - cx) * cos_t + (py - cy) * sin_t, -(px - cx) * sin_t + (py - cy) * cos_t)
+                for px, py in vpts
+            )
+            if any(-hw <= vx <= hw and -hh <= vy <= hh for vx, vy in lpts_t):
+                hit = True
+            elif _point_in_polygon(0.0, 0.0, lpts_t) or any(
+                _point_in_polygon(qx, qy, lpts_t) for qx, qy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
+            ):
+                hit = True
+            else:
+                m = len(lpts_t)
+                hit = any(
+                    _segment_intersects_box(
+                        lpts_t[i][0], lpts_t[i][1], lpts_t[(i + 1) % m][0], lpts_t[(i + 1) % m][1], -hw, -hh, hw, hh
+                    )
+                    for i in range(m)
+                )
+        if not hit:
+            return False
+        if self.cleared_by:
+            corners_world = [
+                (cx + lx * cos_t - ly * sin_t, cy + lx * sin_t + ly * cos_t)
+                for lx, ly in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh), (0.0, 0.0))
+            ]
+            if any(all(c._raw_contains_point(px, py, margin_mm=1e-5) for px, py in corners_world) for c in self.cleared_by):
+                return False
+        return True
+
+    def projected_span_mm(self, ux: float, uy: float) -> float:
+        """Return projected extent in mm of this Gerber shape along unit vector `(ux, uy)`."""
+        if self.kind == "FLASH_C":
+            return max(self.width_mm, self.height_mm)
+        if self.kind == "STROKE" and len(self.pts) >= 2:
+            vals = [px * ux + py * uy for px, py in self.pts]
+            return (max(vals) - min(vals)) + 2.0 * self.stroke_r_mm
+        if self.kind in ("REGION", "LOOP") and len(self.pts) >= 3:
+            vals = [px * ux + py * uy for px, py in self.pts]
+            return max(vals) - min(vals)
+        return self.width_mm * abs(ux) + self.height_mm * abs(uy)
 
     def _raw_contains_point(self, px: float, py: float, margin_mm: float = 0.0) -> bool:
         if (
@@ -438,25 +637,24 @@ def _sample_arc_points(
 
 
 def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], list[GerberShape]]:
-    """Parse RS-274X flashes, RoundRect macros, G36/G37 regions, D01 strokes/arcs, and `%LPC*%` cutouts."""
+    """Parse RS-274X flashes, RoundRect macros, multi-contour G36/G37 regions, strokes/arcs, `%SR*%` & `%LPC*%`."""
     no_comments = re.sub(r"G04[^*]*\*", "", text, flags=re.IGNORECASE)
-    unit_scale = 25.4 if re.search(r"%\s*MOIN\s*\*\s*%", no_comments, re.IGNORECASE) else 1.0
+    unit_scale = 1.0
+    for blk_m in re.finditer(r"%([^%]*)%", no_comments):
+        for sub_raw in blk_m.group(1).split("*"):
+            su = sub_raw.strip().upper()
+            if su == "MOIN":
+                unit_scale = 25.4
+            elif su == "MOMM":
+                unit_scale = 1.0
+
     x_int, x_dec, y_int, y_dec = 4, 4, 4, 4
     trailing = False
     incremental = False
-
-    fs_m = re.search(r"%FS([LT])([AI])X(\d)(\d)Y(\d)(\d)\*%", no_comments)
-    if fs_m:
-        trailing = fs_m.group(1) == "T"
-        incremental = fs_m.group(2) == "I"
-        x_int, x_dec = int(fs_m.group(3)), int(fs_m.group(4))
-        y_int, y_dec = int(fs_m.group(5)), int(fs_m.group(6))
-
     apertures: dict[str, GerberAperture] = {}
-    for m in re.finditer(r"%ADD(\d+)([A-Za-z0-9_.-]+)(?:,([^*]+))?\*%", no_comments):
-        code = f"D{m.group(1)}"
-        atype = m.group(2)
-        params_raw = m.group(3) or ""
+
+    def _register_aperture(code_num: str, atype: str, params_raw: str, scale: float) -> None:
+        code = f"D{code_num}"
         parts: list[float] = []
         for x in re.split(r"[Xx]", params_raw):
             if x.strip():
@@ -465,42 +663,82 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
                 except ValueError:
                     continue
         if atype == "C" and parts:
-            d = parts[0] * unit_scale
-            hole = (parts[1] * unit_scale) if len(parts) >= 2 else 0.0
+            d = parts[0] * scale
+            hole = (parts[1] * scale) if len(parts) >= 2 else 0.0
             apertures[code] = GerberAperture(code=code, shape="C", w_mm=d, h_mm=d, hole_mm=hole)
         elif atype in ("R", "O") and parts:
-            w = parts[0] * unit_scale
-            h = (parts[1] if len(parts) >= 2 else parts[0]) * unit_scale
-            hole = (parts[2] * unit_scale) if len(parts) >= 3 else 0.0
+            w = parts[0] * scale
+            h = (parts[1] if len(parts) >= 2 else parts[0]) * scale
+            hole = (parts[2] * scale) if len(parts) >= 3 else 0.0
             apertures[code] = GerberAperture(code=code, shape="R", w_mm=w, h_mm=h, hole_mm=hole)
         elif atype == "P" and parts:
-            d = parts[0] * unit_scale
-            hole = (parts[3] * unit_scale) if len(parts) >= 4 else 0.0
+            d = parts[0] * scale
+            hole = (parts[3] * scale) if len(parts) >= 4 else 0.0
             apertures[code] = GerberAperture(code=code, shape="C", w_mm=d, h_mm=d, hole_mm=hole)
         elif "roundrect" in atype.lower() and len(parts) >= 5:
-            cd = abs(parts[0]) * unit_scale
-            xs = [parts[1] * unit_scale, parts[3] * unit_scale, -parts[1] * unit_scale, -parts[3] * unit_scale]
-            ys = [parts[2] * unit_scale, parts[4] * unit_scale, -parts[2] * unit_scale, -parts[4] * unit_scale]
+            cd = abs(parts[0]) * scale
+            xs = [parts[1] * scale, parts[3] * scale, -parts[1] * scale, -parts[3] * scale]
+            ys = [parts[2] * scale, parts[4] * scale, -parts[2] * scale, -parts[4] * scale]
             w = (max(xs) - min(xs)) + cd
             h = (max(ys) - min(ys)) + cd
             apertures[code] = GerberAperture(code=code, shape="R", w_mm=w, h_mm=h)
         elif parts:
-            d = abs(parts[0]) * unit_scale
+            d = abs(parts[0]) * scale
             apertures[code] = GerberAperture(code=code, shape="R", w_mm=max(d, 0.1), h_mm=max(d, 0.1))
         else:
             apertures[code] = GerberAperture(code=code, shape="R", w_mm=0.2, h_mm=0.2)
 
-    def _polar_repl(match: re.Match[str]) -> str:
-        blk = match.group(0).upper()
-        if blk.startswith("%LPC"):
-            return " __POL_CLEAR__* "
-        if blk.startswith("%LPD"):
-            return " __POL_DARK__* "
-        return ""
+    cur_header_scale = unit_scale
 
-    body = re.sub(r"%[^%]*%", _polar_repl, no_comments)
+    def _ext_block_repl(match: re.Match[str]) -> str:
+        nonlocal trailing, incremental, x_int, x_dec, y_int, y_dec, cur_header_scale
+        tokens_out: list[str] = []
+        for sub_raw in match.group(1).split("*"):
+            st = sub_raw.strip()
+            if not st:
+                continue
+            su = st.upper()
+            if su == "MOIN":
+                cur_header_scale = 25.4
+                tokens_out.append("__UNIT_25.4__")
+                continue
+            if su == "MOMM":
+                cur_header_scale = 1.0
+                tokens_out.append("__UNIT_1.0__")
+                continue
+            fs_m = re.match(r"^FS([LT])([AI])X(\d)(\d)Y(\d)(\d)$", su)
+            if fs_m:
+                trailing = fs_m.group(1) == "T"
+                incremental = fs_m.group(2) == "I"
+                x_int, x_dec = int(fs_m.group(3)), int(fs_m.group(4))
+                y_int, y_dec = int(fs_m.group(5)), int(fs_m.group(6))
+                continue
+            add_m = re.match(r"^ADD(\d+)([A-Za-z0-9_.-]+)(?:,(.*))?$", st)
+            if add_m:
+                _register_aperture(add_m.group(1), add_m.group(2), add_m.group(3) or "", cur_header_scale)
+                continue
+            if su.startswith("LPC"):
+                tokens_out.append("__POL_CLEAR__")
+                continue
+            if su.startswith("LPD"):
+                tokens_out.append("__POL_DARK__")
+                continue
+            sr_m = re.match(
+                r"^SR(?:X(\d+))?(?:Y(\d+))?(?:I([+-]?\d+(?:\.\d+)?))?(?:J([+-]?\d+(?:\.\d+)?))?$",
+                su,
+            )
+            if sr_m:
+                nx = int(sr_m.group(1) or 1)
+                ny = int(sr_m.group(2) or 1)
+                dx = float(sr_m.group(3) or 0.0) * cur_header_scale
+                dy = float(sr_m.group(4) or 0.0) * cur_header_scale
+                tokens_out.append(f"__SR_{nx}_{ny}_{dx}_{dy}__")
+        return (" " + "* ".join(tokens_out) + "* ") if tokens_out else ""
+
+    body = re.sub(r"%([^%]*)%", _ext_block_repl, no_comments)
     raw_events: list[GerberShape] = []
     loops: list[GerberShape] = []
+    pending_stroke_chains: list[list[tuple[float, float]]] = []
 
     cur_ap: GerberAperture | None = None
     cur_x = 0.0
@@ -509,12 +747,42 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
     interp_mode = "G01"
     in_region = False
     dark = True
+    sr_nx, sr_ny, sr_dx, sr_dy = 1, 1, 0.0, 0.0
     region_pts: list[tuple[float, float]] = []
+    region_contours: list[list[tuple[float, float]]] = []
     stroke_pts: list[tuple[float, float]] = []
 
-    def _flush_loop(pts: list[tuple[float, float]], target: list[GerberShape], kind: str) -> None:
-        if len(pts) < 3:
+    def _translate_shape(sh: GerberShape, ox: float, oy: float) -> GerberShape:
+        if abs(ox) <= 1e-9 and abs(oy) <= 1e-9:
+            return sh
+        return GerberShape(
+            kind=sh.kind,
+            x1=sh.x1 + ox,
+            y1=sh.y1 + oy,
+            x2=sh.x2 + ox,
+            y2=sh.y2 + oy,
+            cx=sh.cx + ox,
+            cy=sh.cy + oy,
+            area_mm2=sh.area_mm2,
+            layer_file=sh.layer_file,
+            dark=sh.dark,
+            stroke_r_mm=sh.stroke_r_mm,
+            pts=tuple((px + ox, py + oy) for px, py in sh.pts),
+            cleared_by=tuple(_translate_shape(c, ox, oy) for c in sh.cleared_by),
+        )
+
+    def _emit_with_sr(sh: GerberShape, target: list[GerberShape]) -> None:
+        total_rep = max(1, sr_nx) * max(1, sr_ny)
+        if total_rep == 1 or total_rep > 400:
+            target.append(sh)
             return
+        for ix in range(sr_nx):
+            for iy in range(sr_ny):
+                target.append(_translate_shape(sh, ix * sr_dx, iy * sr_dy))
+
+    def _make_poly_shape(pts: list[tuple[float, float]], kind: str, is_dark: bool) -> GerberShape | None:
+        if len(pts) < 3:
+            return None
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
         x1, x2 = min(xs), max(xs)
@@ -522,22 +790,102 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
         poly_area = _polygon_area_mm2(pts)
         bbox_area = max(0.0, (x2 - x1) * (y2 - y1))
         area = poly_area if poly_area > 1e-6 else bbox_area
-        if area > 1e-6:
-            target.append(
-                GerberShape(
-                    kind=kind,
-                    x1=x1,
-                    y1=y1,
-                    x2=x2,
-                    y2=y2,
-                    cx=(x1 + x2) / 2.0,
-                    cy=(y1 + y2) / 2.0,
-                    area_mm2=area,
-                    layer_file=layer_file,
-                    dark=dark,
-                    pts=tuple(pts),
+        if area <= 1e-6:
+            return None
+        return GerberShape(
+            kind=kind,
+            x1=x1,
+            y1=y1,
+            x2=x2,
+            y2=y2,
+            cx=(x1 + x2) / 2.0,
+            cy=(y1 + y2) / 2.0,
+            area_mm2=area,
+            layer_file=layer_file,
+            dark=is_dark,
+            pts=tuple(pts),
+        )
+
+    def _flush_loop(pts: list[tuple[float, float]], target: list[GerberShape], kind: str) -> None:
+        sh = _make_poly_shape(pts, kind, dark)
+        if sh is not None:
+            _emit_with_sr(sh, target)
+
+    def _flush_stroke_chain() -> None:
+        nonlocal stroke_pts
+        if len(stroke_pts) >= 3 and math.hypot(stroke_pts[0][0] - stroke_pts[-1][0], stroke_pts[0][1] - stroke_pts[-1][1]) <= 0.05:
+            _flush_loop(stroke_pts, loops, "LOOP")
+        elif len(stroke_pts) >= 2:
+            pending_stroke_chains.append(list(stroke_pts))
+        stroke_pts = []
+
+    def _flush_region_block() -> None:
+        nonlocal region_pts, region_contours
+        if len(region_pts) >= 3:
+            region_contours.append(list(region_pts))
+        region_pts = []
+        if not region_contours:
+            return
+        if len(region_contours) == 1:
+            _flush_loop(region_contours[0], raw_events, "REGION")
+            region_contours = []
+            return
+        built = [s for s in (_make_poly_shape(c, "REGION", dark) for c in region_contours) if s is not None]
+        region_contours = []
+        if not built:
+            return
+        built.sort(key=lambda s: s.area_mm2, reverse=True)
+        holes_by_parent: dict[int, list[GerberShape]] = defaultdict(list)
+        depths: list[int] = []
+        for i, child in enumerate(built):
+            sample_pt = child.pts[0] if child.pts else (child.cx, child.cy)
+            enclosing = [
+                j
+                for j in range(i)
+                if built[j].x1 <= sample_pt[0] <= built[j].x2
+                and built[j].y1 <= sample_pt[1] <= built[j].y2
+                and _point_in_polygon(sample_pt[0], sample_pt[1], built[j].pts)
+            ]
+            d = len(enclosing)
+            depths.append(d)
+            if d % 2 == 1 and enclosing:
+                parent_idx = enclosing[-1]
+                holes_by_parent[parent_idx].append(
+                    GerberShape(
+                        kind="REGION",
+                        x1=child.x1,
+                        y1=child.y1,
+                        x2=child.x2,
+                        y2=child.y2,
+                        cx=child.cx,
+                        cy=child.cy,
+                        area_mm2=child.area_mm2,
+                        layer_file=layer_file,
+                        dark=False,
+                        pts=child.pts,
+                    )
                 )
-            )
+        for i, sh in enumerate(built):
+            if depths[i] % 2 == 1:
+                continue
+            holes = holes_by_parent.get(i, [])
+            if holes:
+                net_area = max(0.0, sh.area_mm2 - sum(h.area_mm2 for h in holes))
+                sh = GerberShape(
+                    kind=sh.kind,
+                    x1=sh.x1,
+                    y1=sh.y1,
+                    x2=sh.x2,
+                    y2=sh.y2,
+                    cx=sh.cx,
+                    cy=sh.cy,
+                    area_mm2=net_area,
+                    layer_file=sh.layer_file,
+                    dark=sh.dark,
+                    pts=sh.pts,
+                    cleared_by=tuple(holes),
+                )
+            _emit_with_sr(sh, raw_events)
 
     # Aperture codes in RS-274X are ALWAYS >= D10 (never D01/D02/D03!)
     ap_select_re = re.compile(r"^(?:G54)?(D(?:[1-9]\d|[1-9]\d{2,}))$")
@@ -549,26 +897,33 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
         stmt = raw_stmt.strip()
         if not stmt or stmt.startswith("G04"):
             continue
+        if stmt.startswith("__UNIT_") and stmt.endswith("__"):
+            unit_scale = float(stmt[7:-2])
+            continue
+        if stmt.startswith("__SR_") and stmt.endswith("__"):
+            sr_parts = stmt[5:-2].split("_")
+            if len(sr_parts) == 4:
+                sr_nx, sr_ny = int(sr_parts[0]), int(sr_parts[1])
+                sr_dx, sr_dy = float(sr_parts[2]), float(sr_parts[3])
+            continue
         if stmt == "__POL_CLEAR__":
-            if in_region and len(region_pts) >= 3:
-                _flush_loop(region_pts, raw_events, "REGION")
-                region_pts = []
+            if in_region:
+                _flush_region_block()
             dark = False
             continue
         if stmt == "__POL_DARK__":
-            if in_region and len(region_pts) >= 3:
-                _flush_loop(region_pts, raw_events, "REGION")
-                region_pts = []
+            if in_region:
+                _flush_region_block()
             dark = True
             continue
         if stmt == "G36":
             in_region = True
             region_pts = []
+            region_contours = []
             continue
         if stmt == "G37":
-            _flush_loop(region_pts, raw_events, "REGION")
+            _flush_region_block()
             in_region = False
-            region_pts = []
             continue
         if stmt == "G90":
             incremental = False
@@ -578,15 +933,13 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
             continue
         if stmt in ("G74", "G75", "M02", "M00"):
             if stmt in ("M02", "M00") and stroke_pts:
-                _flush_loop(stroke_pts, loops, "LOOP")
-                stroke_pts = []
+                _flush_stroke_chain()
             continue
 
         ap_m = ap_select_re.match(stmt)
         if ap_m:
             if stroke_pts:
-                _flush_loop(stroke_pts, loops, "LOOP")
-                stroke_pts = []
+                _flush_stroke_chain()
             cur_ap = apertures.get(ap_m.group(1))
             continue
 
@@ -621,7 +974,7 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
             if in_region:
                 if cur_op == "02":
                     if len(region_pts) >= 3:
-                        _flush_loop(region_pts, raw_events, "REGION")
+                        region_contours.append(list(region_pts))
                     region_pts = [(cur_x, cur_y)]
                 elif cur_op == "01":
                     if not region_pts:
@@ -653,7 +1006,7 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
                                 dark=False,
                             ),
                         )
-                    raw_events.append(
+                    _emit_with_sr(
                         GerberShape(
                             kind="FLASH_C" if cur_ap.shape == "C" else "FLASH_R",
                             x1=cur_x - hw,
@@ -666,11 +1019,12 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
                             layer_file=layer_file,
                             dark=dark,
                             cleared_by=hole_clear,
-                        )
+                        ),
+                        raw_events,
                     )
                 elif cur_op == "02":
-                    if len(stroke_pts) >= 3:
-                        _flush_loop(stroke_pts, loops, "LOOP")
+                    if stroke_pts:
+                        _flush_stroke_chain()
                     stroke_pts = [(cur_x, cur_y)]
                 elif cur_op == "01":
                     if not stroke_pts:
@@ -695,7 +1049,7 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
                             for k in range(len(seg_pts) - 1)
                         )
                         cap_area = plen * (2.0 * r) + math.pi * r * r
-                        raw_events.append(
+                        _emit_with_sr(
                             GerberShape(
                                 kind="STROKE",
                                 x1=min(sxs) - r,
@@ -709,11 +1063,54 @@ def parse_gerber_shapes(text: str, layer_file: str) -> tuple[list[GerberShape], 
                                 dark=dark,
                                 stroke_r_mm=r,
                                 pts=tuple(seg_pts),
-                            )
+                            ),
+                            raw_events,
                         )
 
     if stroke_pts:
-        _flush_loop(stroke_pts, loops, "LOOP")
+        _flush_stroke_chain()
+    if in_region:
+        _flush_region_block()
+
+    # Stitch segment-by-segment D02+D01 stroke edges sharing endpoints (e.g. .GKO outlines & internal slots)
+    if pending_stroke_chains and len(pending_stroke_chains) <= 2000:
+        used_chain = [False] * len(pending_stroke_chains)
+        for start_idx in range(len(pending_stroke_chains)):
+            if used_chain[start_idx]:
+                continue
+            used_chain[start_idx] = True
+            chain = list(pending_stroke_chains[start_idx])
+            progressed = True
+            while progressed:
+                progressed = False
+                if len(chain) >= 4 and math.hypot(chain[0][0] - chain[-1][0], chain[0][1] - chain[-1][1]) <= 0.03:
+                    break
+                for j in range(len(pending_stroke_chains)):
+                    if used_chain[j]:
+                        continue
+                    cand = pending_stroke_chains[j]
+                    if math.hypot(chain[-1][0] - cand[0][0], chain[-1][1] - cand[0][1]) <= 0.03:
+                        chain.extend(cand[1:])
+                        used_chain[j] = True
+                        progressed = True
+                        break
+                    if math.hypot(chain[-1][0] - cand[-1][0], chain[-1][1] - cand[-1][1]) <= 0.03:
+                        chain.extend(reversed(cand[:-1]))
+                        used_chain[j] = True
+                        progressed = True
+                        break
+                    if math.hypot(chain[0][0] - cand[-1][0], chain[0][1] - cand[-1][1]) <= 0.03:
+                        chain = list(cand[:-1]) + chain
+                        used_chain[j] = True
+                        progressed = True
+                        break
+                    if math.hypot(chain[0][0] - cand[0][0], chain[0][1] - cand[0][1]) <= 0.03:
+                        chain = list(reversed(cand[1:])) + chain
+                        used_chain[j] = True
+                        progressed = True
+                        break
+            if len(chain) >= 3 and math.hypot(chain[0][0] - chain[-1][0], chain[0][1] - chain[-1][1]) <= 0.05:
+                _flush_loop(chain, loops, "LOOP")
 
     # Compose %LPC*% clear-polarity cutouts onto all earlier overlapping dark shapes
     active_dark: list[GerberShape] = []
@@ -771,7 +1168,7 @@ def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
     unit_scale = 1.0
     unit_explicit = False
     int_digits, dec_digits = 3, 3
-    has_file_format_comment = False
+    has_explicit_format = False
     trailing_zeros_omitted = False
     raw_tools: dict[str, tuple[float, bool, str]] = {}  # tool -> (raw_diam, scaled_already, role)
     cur_section_role = default_role
@@ -813,13 +1210,13 @@ def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
             ff = re.search(r"FILE_FORMAT\s*=\s*(\d+)\s*:\s*(\d+)", line, re.IGNORECASE)
             if ff:
                 int_digits, dec_digits = int(ff.group(1)), int(ff.group(2))
-                has_file_format_comment = True
+                has_explicit_format = True
             continue
 
         if line.upper() in ("M71", "M72"):
             unit_scale = 25.4 if line.upper() == "M72" else 1.0
             unit_explicit = True
-            if not has_file_format_comment:
+            if not has_explicit_format:
                 int_digits, dec_digits = (2, 4) if unit_scale == 25.4 else (3, 3)
             continue
 
@@ -829,17 +1226,21 @@ def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
             unit_explicit = True
             if u_m.group(3) and u_m.group(4):
                 int_digits, dec_digits = len(u_m.group(3)), len(u_m.group(4))
-            elif not has_file_format_comment:
+                has_explicit_format = True
+            elif not has_explicit_format:
                 int_digits, dec_digits = (2, 4) if unit_scale == 25.4 else (3, 3)
             if u_m.group(2):
                 # Excellon LZ = Leading Zeros kept (trailing zeros omitted -> right-pad to I+D digits)
                 trailing_zeros_omitted = u_m.group(2).upper() == "LZ"
             continue
 
-        tdef = re.match(r"^(T\d+)(?:[FS][0-9.]+)*C([0-9.]+)", line, re.IGNORECASE)
+        tdef = re.match(r"^(T\d+)(?:[FS][0-9.]+)*C(\d+(?:\.\d+)?|\.\d+)", line, re.IGNORECASE)
         if tdef:
             tid = _norm_tool_id(tdef.group(1))
-            val = float(tdef.group(2))
+            try:
+                val = float(tdef.group(2))
+            except ValueError:
+                continue
             raw_tools[tid] = (val * unit_scale if unit_explicit else val, unit_explicit, cur_section_role)
             continue
 
@@ -857,10 +1258,13 @@ def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
             re.IGNORECASE,
         )
         if slot_m and cur_tool is not None and (slot_m.group(3) is not None or slot_m.group(4) is not None):
-            x1 = _parse_coord(slot_m.group(1)) if slot_m.group(1) is not None else cur_x
-            y1 = _parse_coord(slot_m.group(2)) if slot_m.group(2) is not None else cur_y
-            x2 = _parse_coord(slot_m.group(3)) if slot_m.group(3) is not None else x1
-            y2 = _parse_coord(slot_m.group(4)) if slot_m.group(4) is not None else y1
+            try:
+                x1 = _parse_coord(slot_m.group(1)) if slot_m.group(1) is not None else cur_x
+                y1 = _parse_coord(slot_m.group(2)) if slot_m.group(2) is not None else cur_y
+                x2 = _parse_coord(slot_m.group(3)) if slot_m.group(3) is not None else x1
+                y2 = _parse_coord(slot_m.group(4)) if slot_m.group(4) is not None else y1
+            except ValueError:
+                continue
             cur_x, cur_y = x2, y2
             hits.append(
                 DrillHit(
@@ -877,10 +1281,12 @@ def parse_excellon_drills_text(text: str, filename: str) -> list[DrillHit]:
 
         xy = re.match(r"^(?:X([+-]?[0-9.]+))?(?:Y([+-]?[0-9.]+))?$", line, re.IGNORECASE)
         if xy and (xy.group(1) is not None or xy.group(2) is not None) and cur_tool is not None:
-            if xy.group(1) is not None:
-                cur_x = _parse_coord(xy.group(1))
-            if xy.group(2) is not None:
-                cur_y = _parse_coord(xy.group(2))
+            try:
+                nx = _parse_coord(xy.group(1)) if xy.group(1) is not None else cur_x
+                ny = _parse_coord(xy.group(2)) if xy.group(2) is not None else cur_y
+            except ValueError:
+                continue
+            cur_x, cur_y = nx, ny
             hits.append(
                 DrillHit(
                     x_mm=cur_x,
@@ -1020,48 +1426,48 @@ def _audit_pcb_snapshot(
                     )
                 )
 
-        # CAM-03: Large EP (>=2.0 mm²) or HotRod slender power bar on U* / IC* / Q*
+        # CAM-02C & CAM-03: Populated SMD pads missing paste + Large EP (>=2.0 mm²) / HotRod segmentation
         if (
             pad.layer_id in (1, 2)
             and not is_nopaste_pad
+            and not pad.is_free_pad
             and pad.width_mm > 0
             and pad.height_mm > 0
-            and des.upper().startswith(("U", "IC", "Q"))
         ):
-            ew_mm, eh_mm = _effective_pad_size_mm(pad, pcomp)
-            area = ew_mm * eh_mm
-            long_side = max(ew_mm, eh_mm)
-            short_side = min(ew_mm, eh_mm)
+            # Intrinsic physical dimensions (invariant under component/pad rotation!)
+            iw_mm, ih_mm = pad.width_mm, pad.height_mm
+            area = iw_mm * ih_mm
+            long_side = max(iw_mm, ih_mm)
+            short_side = min(iw_mm, ih_mm)
             aspect = long_side / short_side if short_side > 0 else 0.0
             exp = pad.top_paste_expansion if pad.layer_id == 1 else pad.bottom_paste_expansion
 
-            # Per-pad segmentation verification: pad paste disabled + >=2 paste FILLs overlapping THIS pad
-            per_pad_fills = (
-                pad.overlapping_paste_fill_count
-                if pad.overlapping_paste_fill_count > 0
-                else (pad.footprint_paste_fill_count if len(pads_by_des.get(des, [])) <= 2 else 0)
+            # Per-pad overlap count is authoritative; total footprint fill count must not mask a pad with zero paste.
+            per_pad_fills = pad.overlapping_paste_fill_count
+            zero_paste = _is_paste_disabled(exp) and per_pad_fills == 0 and not bool(p.get("pasteSegmented", False))
+            is_populated_smd_part = (
+                (comp is None or (comp.add_into_bom and comp.add_into_pcb and comp.mount_type == "SMD"))
+                and bool(des)
+                and not des.upper().startswith(PROBE_FIDUCIAL_PREFIXES)
             )
-            zero_paste_on_ep = _is_paste_disabled(exp) and per_pad_fills == 0
-            segmented_by_fills = _is_paste_disabled(exp) and per_pad_fills >= 2
-            segmented_flag = bool(p.get("pasteSegmented", False)) or segmented_by_fills
-            paste_ratio = float(p.get("pasteCoverageRatio", 1.0))
-
-            is_large_ep_geom = area >= 2.0
+            is_ic_or_mos = des.upper().startswith(("U", "IC", "Q"))
+            is_large_ep_geom = is_ic_or_mos and area >= 2.0
             is_hotrod_geom = (
                 des.upper().startswith(("U", "IC"))
                 and long_side >= 2.5
                 and 0.15 <= short_side <= 0.65
                 and aspect >= 5.5
             )
-            if (is_large_ep_geom or is_hotrod_geom) and zero_paste_on_ep:
+
+            if is_populated_smd_part and area >= 0.02 and zero_paste:
                 counts["paste_violations"] += 1
                 findings.append(
                     Finding(
                         rule_id="CAM-02-MISSING-PASTE",
                         severity="P0",
-                        category="missing_ep_paste",
+                        category="missing_ep_paste" if (is_large_ep_geom or is_hotrod_geom) else "missing_smd_paste",
                         message=(
-                            f"Populated thermal/power pad {des}.{pad.pad_num} ({ew_mm:.2f}x{eh_mm:.2f} mm) "
+                            f"Populated SMD pad {des}.{pad.pad_num} ({iw_mm:.2f}x{ih_mm:.2f} mm) "
                             "has pad paste closed (-3937.008) with 0 overlapping paste FILL windows!"
                         ),
                         location=pad.source_file,
@@ -1069,31 +1475,51 @@ def _audit_pcb_snapshot(
                         net=net,
                     )
                 )
-            elif (is_large_ep_geom and not segmented_flag and paste_ratio > 0.80) or (
-                is_hotrod_geom and not segmented_flag and paste_ratio > 0.90
-            ):
-                counts["ep_hotrod_violations"] += 1
-                kind = "HotRod slender power bar" if is_hotrod_geom else "Large thermal EP"
-                findings.append(
-                    Finding(
-                        rule_id="CAM-03",
-                        severity="P0",
-                        category="paste_segmentation",
-                        message=(
-                            f"{kind} on {des}.{pad.pad_num} ({ew_mm:.2f}x{eh_mm:.2f} mm, "
-                            f"area={area:.2f} mm²) lacks segmented layerId=7/8 paste windows."
-                        ),
-                        location=pad.source_file,
-                        designator=des or None,
-                        net=net,
-                        evidence={
-                            "record_id": pad.record_id,
-                            "w_mm": round(ew_mm, 3),
-                            "h_mm": round(eh_mm, 3),
-                            "area_mm2": round(area, 3),
-                        },
-                    )
+            elif is_large_ep_geom or is_hotrod_geom:
+                segmented_by_fills = _is_paste_disabled(exp) and per_pad_fills >= 2
+                segmented_flag = bool(p.get("pasteSegmented", False)) or segmented_by_fills
+                if _is_paste_disabled(exp) and pad.overlapping_paste_fill_area_mm2 > 0.0 and area > 0.0:
+                    paste_ratio = pad.overlapping_paste_fill_area_mm2 / area
+                elif p.get("pasteCoverageRatio") is not None:
+                    paste_ratio = _safe_float(p.get("pasteCoverageRatio"), 1.0)
+                elif not _is_paste_disabled(exp) and area > 0.0:
+                    exp_mm = _safe_float(exp, 0.0) * MIL_TO_MM
+                    paste_ratio = (max(0.0, iw_mm + 2.0 * exp_mm) * max(0.0, ih_mm + 2.0 * exp_mm)) / area
+                else:
+                    paste_ratio = 1.0
+
+                fill_ratio_bad_ep = (
+                    pad.overlapping_paste_fill_area_mm2 > 0.0 and (paste_ratio > 0.80 or paste_ratio < 0.20)
                 )
+                fill_ratio_bad_hr = (
+                    pad.overlapping_paste_fill_area_mm2 > 0.0 and (paste_ratio > 0.90 or paste_ratio < 0.20)
+                )
+                if (is_large_ep_geom and ((not segmented_flag and paste_ratio > 0.80) or fill_ratio_bad_ep)) or (
+                    is_hotrod_geom and ((not segmented_flag and paste_ratio > 0.85) or fill_ratio_bad_hr)
+                ):
+                    counts["ep_hotrod_violations"] += 1
+                    kind = "HotRod slender power bar" if is_hotrod_geom else "Large thermal EP"
+                    findings.append(
+                        Finding(
+                            rule_id="CAM-03",
+                            severity="P0",
+                            category="paste_segmentation",
+                            message=(
+                                f"{kind} on {des}.{pad.pad_num} ({iw_mm:.2f}x{ih_mm:.2f} mm, "
+                                f"area={area:.2f} mm², paste_ratio={paste_ratio:.0%}) lacks compliant segmented layerId=7/8 paste windows."
+                            ),
+                            location=pad.source_file,
+                            designator=des or None,
+                            net=net,
+                            evidence={
+                                "record_id": pad.record_id,
+                                "w_mm": round(iw_mm, 3),
+                                "h_mm": round(ih_mm, 3),
+                                "area_mm2": round(area, 3),
+                                "paste_ratio": round(paste_ratio, 3),
+                            },
+                        )
+                    )
 
     # 2. Per-PCB document checks
     for doc in snapshot.pcb_documents():
@@ -1150,8 +1576,8 @@ def _audit_pcb_snapshot(
             track_mode = p.get("trackConnectMode")
             pad_mode = p.get("singleLayerPadModel")
             if is_power and (
-                (track_mode is not None and int(track_mode) != 0)
-                or (pad_mode is not None and int(pad_mode) != 1)
+                (track_mode is not None and int(_safe_float(track_mode, -1.0)) != 0)
+                or (pad_mode is not None and int(_safe_float(pad_mode, -1.0)) != 1)
             ):
                 counts["pour_connect_violations"] += 1
                 findings.append(
@@ -1196,14 +1622,24 @@ def _audit_pcb_snapshot(
                 else:
                     seen_orders[okey] = name
 
+        def _bbox_area(b: tuple[float, float, float, float] | None) -> float:
+            if b is None:
+                return 0.0
+            return max(0.0, (b[2] - b[0]) * (b[3] - b[1]))
+
         for layer_id, plist in pours_by_layer.items():
-            gnd_items = [(o, pb) for o, net, _, _, pb in plist if net.upper() in FLOOD_GND_NETS]
+            gnd_items = [(o, pb, _bbox_area(pb)) for o, net, _, _, pb in plist if net.upper() in FLOOD_GND_NETS]
             if not gnd_items:
                 continue
             for o, net, name, rid, pbbox in plist:
                 if net.upper() in FLOOD_GND_NETS:
                     continue
-                overlapping_gnds = [go for go, gbbox in gnd_items if _bboxes_overlap(pbbox, gbbox)]
+                p_area = _bbox_area(pbbox)
+                overlapping_gnds = [
+                    go
+                    for go, gbbox, g_area in gnd_items
+                    if _bboxes_overlap(pbbox, gbbox) and (pbbox is None or gbbox is None or g_area >= p_area)
+                ]
                 if overlapping_gnds and o > min(overlapping_gnds):
                     min_gnd_order = min(overlapping_gnds)
                     counts["pour_connect_violations"] += 1
@@ -1245,7 +1681,7 @@ def _audit_pcb_snapshot(
             p = rec.payload
             if (
                 p.get("layerId") == 4
-                and bool(p.get("valueVisible"))
+                and (bool(p.get("valueVisible")) or bool(p.get("keyVisible")))
                 and (p.get("mirror") is True or p.get("isMirror") is True)
             ):
                 counts["bottom_silk_mirror_violations"] += 1
@@ -1255,7 +1691,7 @@ def _audit_pcb_snapshot(
                         severity="P0",
                         category="silkscreen",
                         message=(
-                            f"Bottom silkscreen visible ATTR '{p.get('value', '')}' ({rec.record_id}) has "
+                            f"Bottom silkscreen visible ATTR '{p.get('value') or p.get('key') or ''}' ({rec.record_id}) has "
                             "mirror=true (causes double-mirror inverted RefDes/value text)."
                         ),
                         location=doc.source_file,
@@ -1264,19 +1700,23 @@ def _audit_pcb_snapshot(
                     )
                 )
 
-        # 2d. CAM-08: Structural LAYER_PHYS stackup symmetry (whitespace-insensitive JSON ID decode)
-        def _is_mask_layer_phys(rid: str) -> bool:
+        # 2d. CAM-08: Structural LAYER_PHYS stackup symmetry (excluding silkscreen/mask/paste IDs 3..8)
+        def _is_non_structural_layer_phys(rid: str) -> bool:
             dec = _decode_possible_json(rid)
-            return isinstance(dec, list) and len(dec) >= 2 and dec[0] == "LAYER_PHYS" and dec[1] in (5, 6, "5", "6")
+            return (
+                isinstance(dec, list)
+                and len(dec) >= 2
+                and dec[0] == "LAYER_PHYS"
+                and dec[1] in NON_STRUCTURAL_LAYER_IDS
+            )
 
-        phys_recs = sorted(
-            (
-                r
-                for r in doc.by_type("LAYER_PHYS")
-                if _safe_float(r.payload.get("thickness"), 0.0) > 0.0 and not _is_mask_layer_phys(str(r.record_id))
-            ),
-            key=lambda r: _safe_float(r.payload.get("zIndex"), 0.0),
-        )
+        structural_candidates = [
+            r for r in doc.by_type("LAYER_PHYS") if not _is_non_structural_layer_phys(str(r.record_id))
+        ]
+        if any(_safe_float(r.payload.get("thickness"), 0.0) > 0.0 for r in structural_candidates):
+            phys_recs = sorted(structural_candidates, key=lambda r: _safe_float(r.payload.get("zIndex"), 0.0))
+        else:
+            phys_recs = []
         if len(phys_recs) >= 3:
             thicknesses = [_safe_float(r.payload.get("thickness"), 0.0) for r in phys_recs]
             n = len(thicknesses)
@@ -1312,9 +1752,9 @@ def _audit_pcb_snapshot(
         if d3_recs:
             board_color = str(d3_recs[0].payload.get("boardColor") or "green").strip().lower()
 
-        # 2f. CAM-13-VIA-IN-PAD (supports centerX/x fallback & edge-biting drill radius) & CAM-14-JLCPCB-ECON
+        # 2f. CAM-13-VIA-IN-PAD (exact rotated pad frame & intrinsic < 2.0 mm² filter) & CAM-14-JLCPCB-ECON
         min_econ_drill_mm = 0.295 if active_cu_layers <= 2 else 0.195
-        smd_signal_pads: list[tuple[PlacedPad, float, float, float, float]] = []
+        smd_signal_pads: list[tuple[PlacedPad, float, float, float, float, float]] = []
         for pad in snapshot.placed_pads:
             if (
                 pad.source_file != doc.source_file
@@ -1327,10 +1767,12 @@ def _audit_pcb_snapshot(
             pcomp = pcb_comp_by_des.get(pad.designator) or comp_by_des.get(pad.designator)
             if pcomp is not None and (not pcomp.add_into_bom or pcomp.mount_type != "SMD"):
                 continue
-            ew, eh = _effective_pad_size_mm(pad, pcomp)
-            if (ew * eh) >= 2.0:
+            if (pad.width_mm * pad.height_mm) >= 2.0:
                 continue
-            smd_signal_pads.append((pad, pad.world_x_mil * MIL_TO_MM, pad.world_y_mil * MIL_TO_MM, ew / 2.0, eh / 2.0))
+            wdeg = _pad_world_angle_deg(pad, pcomp)
+            smd_signal_pads.append(
+                (pad, pad.world_x_mil * MIL_TO_MM, pad.world_y_mil * MIL_TO_MM, pad.width_mm, pad.height_mm, wdeg)
+            )
 
         econ_via_warned = False
         for vrec in doc.by_type("VIA"):
@@ -1359,10 +1801,8 @@ def _audit_pcb_snapshot(
                     )
                 )
             if active_cu_layers < 6:
-                for pad, px_mm, py_mm, hw_mm, hh_mm in smd_signal_pads:
-                    dx_out = max(0.0, abs(vx_mm - px_mm) - hw_mm)
-                    dy_out = max(0.0, abs(vy_mm - py_mm) - hh_mm)
-                    if math.hypot(dx_out, dy_out) <= via_r_mm:
+                for pad, px_mm, py_mm, pw_mm, ph_mm, wdeg in smd_signal_pads:
+                    if _dist_point_to_oriented_rect_mm(vx_mm, vy_mm, px_mm, py_mm, pw_mm, ph_mm, wdeg) <= via_r_mm:
                         counts["via_in_pad_violations"] += 1
                         findings.append(
                             Finding(
@@ -1380,6 +1820,82 @@ def _audit_pcb_snapshot(
                             )
                         )
                         break
+
+        # 2f-bis. CAM-07-NPTH in WAL: layerId=12 CIRCLE FILL mounting holes (>= Ø2.0 mm) encroached by traces/vias/pads
+        wal_npth_holes: list[tuple[float, float, float, str]] = []
+        for frec in doc.by_type("FILL") + doc.by_type("POLY"):
+            fp = frec.payload
+            if fp.get("layerId") != 12:
+                continue
+            path_obj = fp.get("path")
+            if isinstance(path_obj, list) and len(path_obj) >= 4 and str(path_obj[0]).upper() in {"CIRCLE", "C"}:
+                cx_mm = _safe_float(path_obj[1]) * MIL_TO_MM
+                cy_mm = _safe_float(path_obj[2]) * MIL_TO_MM
+                r_mm = abs(_safe_float(path_obj[3])) * MIL_TO_MM
+                if 2.0 * r_mm >= 2.0:
+                    wal_npth_holes.append((cx_mm, cy_mm, r_mm, frec.record_id))
+            elif (
+                isinstance(path_obj, list)
+                and path_obj
+                and isinstance(path_obj[0], list)
+                and len(path_obj[0]) >= 4
+                and str(path_obj[0][0]).upper() in {"CIRCLE", "C"}
+            ):
+                cx_mm = _safe_float(path_obj[0][1]) * MIL_TO_MM
+                cy_mm = _safe_float(path_obj[0][2]) * MIL_TO_MM
+                r_mm = abs(_safe_float(path_obj[0][3])) * MIL_TO_MM
+                if 2.0 * r_mm >= 2.0:
+                    wal_npth_holes.append((cx_mm, cy_mm, r_mm, frec.record_id))
+        for pad in snapshot.placed_pads:
+            if pad.source_file != doc.source_file or pad.layer_id != 12 or not pad.has_real_hole:
+                continue
+            hd_mm = pad_hole_diameter_mm(pad.raw_payload)
+            if hd_mm >= 2.0 and (pad.pad_type == "NONE" or max(pad.width_mm, pad.height_mm) <= hd_mm + 0.05):
+                wal_npth_holes.append(
+                    (pad.world_x_mil * MIL_TO_MM, pad.world_y_mil * MIL_TO_MM, hd_mm / 2.0, pad.record_id)
+                )
+        for hcx, hcy, hr_mm, hrid in wal_npth_holes:
+            keepout_r = hr_mm + 0.22
+            hit_desc: str | None = None
+            for lrec in doc.by_type("LINE") + doc.by_type("TRACK"):
+                lp = lrec.payload
+                if not is_copper_layer(lp.get("layerId")):
+                    continue
+                if "startX" not in lp or "endX" not in lp or "startY" not in lp or "endY" not in lp:
+                    continue
+                sx_mm = _safe_float(lp.get("startX")) * MIL_TO_MM
+                sy_mm = _safe_float(lp.get("startY")) * MIL_TO_MM
+                ex_mm = _safe_float(lp.get("endX")) * MIL_TO_MM
+                ey_mm = _safe_float(lp.get("endY")) * MIL_TO_MM
+                hw_tr = 0.5 * _safe_float(lp.get("strokeWidth", lp.get("width")), 0.0) * MIL_TO_MM
+                if _point_to_segment_dist(hcx, hcy, sx_mm, sy_mm, ex_mm, ey_mm) <= keepout_r + hw_tr - 1e-3:
+                    hit_desc = f"TRACK {lrec.record_id}"
+                    break
+            if hit_desc is None:
+                for vrec in doc.by_type("VIA"):
+                    vp = vrec.payload
+                    vx_r = vp.get("centerX") if vp.get("centerX") is not None else vp.get("x")
+                    vy_r = vp.get("centerY") if vp.get("centerY") is not None else vp.get("y")
+                    if vx_r is None or vy_r is None:
+                        continue
+                    vr_mm = 0.5 * _safe_float(vp.get("diameter", vp.get("holeDiameter")), 0.0) * MIL_TO_MM
+                    if math.hypot(_safe_float(vx_r) * MIL_TO_MM - hcx, _safe_float(vy_r) * MIL_TO_MM - hcy) <= keepout_r + vr_mm - 1e-3:
+                        hit_desc = f"VIA {vrec.record_id}"
+                        break
+            if hit_desc is not None:
+                findings.append(
+                    Finding(
+                        rule_id="CAM-07-NPTH",
+                        severity="P0",
+                        category="npth_clearance",
+                        message=(
+                            f"Copper ({hit_desc}) in {doc.source_file} encroaches within R+0.22 mm ({keepout_r:.2f} mm) "
+                            f"of layerId=12 NPTH mounting hole Ø{hr_mm * 2.0:.2f} mm ({hrid}) at ({hcx:.2f}, {hcy:.2f}) mm."
+                        ),
+                        location=doc.source_file,
+                        evidence={"x_mm": round(hcx, 3), "y_mm": round(hcy, 3), "hole_mm": round(hr_mm * 2.0, 3)},
+                    )
+                )
 
         # 2g. CAM-14-JLCPCB-ECON trace width & CAM-10-SW-BELLY switching trace under IC belly
         min_econ_trace_mil = 4.95 if active_cu_layers <= 2 else 3.45
@@ -1450,11 +1966,21 @@ def _audit_pcb_snapshot(
                         if opad.net_name != tnet:
                             continue
                         pcomp = pcb_comp_by_des.get(des) or comp_by_des.get(des)
-                        ow_mm, oh_mm = _effective_pad_size_mm(opad, pcomp)
-                        ohw_mil = (ow_mm / MIL_TO_MM) / 2.0 + 4.0
-                        ohh_mil = (oh_mm / MIL_TO_MM) / 2.0 + 4.0
-                        s_on = abs(sx - opad.world_x_mil) <= ohw_mil and abs(sy - opad.world_y_mil) <= ohh_mil
-                        e_on = abs(ex - opad.world_x_mil) <= ohw_mil and abs(ey - opad.world_y_mil) <= ohh_mil
+                        op_deg = _pad_world_angle_deg(opad, pcomp)
+                        opx_mm, opy_mm = opad.world_x_mil * MIL_TO_MM, opad.world_y_mil * MIL_TO_MM
+                        tol_mm = 4.0 * MIL_TO_MM
+                        s_on = (
+                            _dist_point_to_oriented_rect_mm(
+                                sx * MIL_TO_MM, sy * MIL_TO_MM, opx_mm, opy_mm, opad.width_mm, opad.height_mm, op_deg
+                            )
+                            <= tol_mm
+                        )
+                        e_on = (
+                            _dist_point_to_oriented_rect_mm(
+                                ex * MIL_TO_MM, ey * MIL_TO_MM, opx_mm, opy_mm, opad.width_mm, opad.height_mm, op_deg
+                            )
+                            <= tol_mm
+                        )
                         if s_on and e_on:
                             is_own_pad_outward_exit = True
                             break
@@ -1488,12 +2014,15 @@ def _audit_pcb_snapshot(
             sp = srec.payload
             if sp.get("layerId") not in (3, 4):
                 continue
-            if srec.record_type.upper() == "ATTR" and not bool(sp.get("valueVisible")):
+            if srec.record_type.upper() == "ATTR" and not (
+                bool(sp.get("valueVisible")) or bool(sp.get("keyVisible"))
+            ):
                 continue
-            label = str(sp.get("text") or sp.get("value") or "").strip()
+            label = str(sp.get("text") or sp.get("value") or sp.get("key") or "").strip()
             if not label:
                 continue
-            fh_mm = _safe_float(sp.get("fontSize", sp.get("height")), 0.0) * MIL_TO_MM
+            fh_mil = _safe_float(sp.get("fontSize", sp.get("height")), 0.0)
+            fh_mm = fh_mil * MIL_TO_MM
             sw_mm = _safe_float(sp.get("strokeWidth", sp.get("lineWidth")), 0.0) * MIL_TO_MM
             if (0.01 < fh_mm < 0.78) or (0.01 < sw_mm < 0.145):
                 observations.append(
@@ -1509,8 +2038,22 @@ def _audit_pcb_snapshot(
                         evidence={"record_id": srec.record_id, "height_mm": round(fh_mm, 3), "stroke_mm": round(sw_mm, 3)},
                     )
                 )
+            elif fh_mil > 45.0 and srec.record_type.upper() == "ATTR" and str(sp.get("key") or "").lower() == "designator":
+                observations.append(
+                    Finding(
+                        rule_id="CAM-11-SILK-SIZE",
+                        severity="P2",
+                        category="silkscreen_legibility",
+                        message=(
+                            f"Oversized PCB Designator silkscreen '{label}' ({srec.record_id}) has height={fh_mil:.1f} mil "
+                            "(> 45 mil upper bound; converge dense RefDes toward 32 mil)."
+                        ),
+                        location=doc.source_file,
+                        evidence={"record_id": srec.record_id, "height_mil": round(fh_mil, 2)},
+                    )
+                )
 
-        # 2i. CAM-14-GREEN-MASK fine-pitch (<=0.26 mm solder-mask bridge) including USB-C/FPC connectors!
+        # 2i. CAM-14-GREEN-MASK fine-pitch (<=0.26 mm solder-mask bridge) using exact 2D OBB gap!
         fine_pitch_parts: list[str] = []
         for des, ic_pads in sorted(pads_by_des.items()):
             if not des.upper().startswith(("U", "IC", "J", "USB", "CN", "FPC")) or len(ic_pads) < 6:
@@ -1523,19 +2066,19 @@ def _audit_pcb_snapshot(
                 a = ic_pads[i]
                 if a.has_real_hole or a.layer_id not in (1, 2):
                     continue
-                aw, ah = _effective_pad_size_mm(a, pcomp)
+                a_deg = _pad_world_angle_deg(a, pcomp)
                 ax, ay = a.world_x_mil * MIL_TO_MM, a.world_y_mil * MIL_TO_MM
                 for j in range(i + 1, len(ic_pads)):
                     b = ic_pads[j]
                     if b.has_real_hole or a.pad_num == b.pad_num or a.layer_id != b.layer_id:
                         continue
-                    bw, bh = _effective_pad_size_mm(b, pcomp)
                     bx, by = b.world_x_mil * MIL_TO_MM, b.world_y_mil * MIL_TO_MM
                     center_d = math.hypot(ax - bx, ay - by)
-                    if 0.30 <= center_d <= 0.65:
-                        gap_x = max(0.0, abs(ax - bx) - 0.5 * (aw + bw))
-                        gap_y = max(0.0, abs(ay - by) - 0.5 * (ah + bh))
-                        edge_gap = max(gap_x, gap_y)
+                    if 0.30 <= center_d <= 0.75:
+                        b_deg = _pad_world_angle_deg(b, pcomp)
+                        edge_gap = _oriented_rect_gap_mm(
+                            ax, ay, a.width_mm, a.height_mm, a_deg, bx, by, b.width_mm, b.height_mm, b_deg
+                        )
                         if 0.05 <= edge_gap <= 0.26:
                             fine_pitch_parts.append(des)
                             found_fine = True
@@ -1606,40 +2149,53 @@ def _audit_gerber_source(
     drills: list[DrillHit] = []
     flying_probe_comps: int | None = None
 
+    recognized_layer_files = 0
+    copper_layer_files: set[str] = set()
     for fname, content in _iter_gerber_streams(gerber_source):
         ext = Path(fname).suffix.upper()
         name_u = fname.upper()
         if ext == ".GTP" or "TOPPASTE" in name_u or name_u.endswith("-F_PASTE.GBR"):
+            recognized_layer_files += 1
             has_top_paste_file = True
             sh, _ = parse_gerber_shapes(content, fname)
             top_paste.extend(sh)
         elif ext == ".GBP" or "BOTTOMPASTE" in name_u or name_u.endswith("-B_PASTE.GBR"):
+            recognized_layer_files += 1
             has_bot_paste_file = True
             sh, _ = parse_gerber_shapes(content, fname)
             bot_paste.extend(sh)
         elif ext == ".GTS" or "TOPSOLDERMASK" in name_u or name_u.endswith("-F_MASK.GBR"):
+            recognized_layer_files += 1
             sh, _ = parse_gerber_shapes(content, fname)
             top_mask.extend(sh)
         elif ext == ".GBS" or "BOTTOMSOLDERMASK" in name_u or name_u.endswith("-B_MASK.GBR"):
+            recognized_layer_files += 1
             sh, _ = parse_gerber_shapes(content, fname)
             bot_mask.extend(sh)
         elif ext == ".GTO" or "TOPSILK" in name_u or name_u.endswith("-F_SILKSCREEN.GBR"):
+            recognized_layer_files += 1
             sh, _ = parse_gerber_shapes(content, fname)
             top_silk.extend(sh)
         elif ext == ".GBO" or "BOTTOMSILK" in name_u or name_u.endswith("-B_SILKSCREEN.GBR"):
+            recognized_layer_files += 1
             sh, _ = parse_gerber_shapes(content, fname)
             bot_silk.extend(sh)
         elif ext in {".GKO", ".GM1", ".GML"} or "BOARDOUTLINE" in name_u or name_u.endswith("-EDGE_CUTS.GBR"):
-            _, lp = parse_gerber_shapes(content, fname)
+            recognized_layer_files += 1
+            sh, lp = parse_gerber_shapes(content, fname)
             gko_loops.extend(lp)
+            gko_loops.extend(s for s in sh if s.kind == "REGION")
         elif (
             ext in {".GTL", ".GBL", ".G1", ".G2", ".G3", ".G4"}
             or re.fullmatch(r"\.G\d+", ext)
             or (ext == ".GBR" and ("_CU.GBR" in name_u))
         ):
+            recognized_layer_files += 1
+            copper_layer_files.add(fname)
             sh, _ = parse_gerber_shapes(content, fname)
             copper_shapes.extend(sh)
-        elif ext in {".DRL", ".XLN"} or ("DRILL" in name_u and ext == ".TXT"):
+        elif ext in EXCELLON_EXTS or ("DRILL" in name_u and ext == ".TXT"):
+            recognized_layer_files += 1
             drills.extend(parse_excellon_drills_text(content, fname))
         elif name_u == "FLYINGPROBETESTING.JSON":
             try:
@@ -1649,20 +2205,76 @@ def _audit_gerber_source(
             except Exception:  # noqa: BLE001
                 pass
 
-    via_coords = {(round(d.x_mm, 2), round(d.y_mm, 2)) for d in drills if d.role == "VIA"}
-    via_hits = [
-        d for d in drills if d.role == "VIA" or (not via_coords and d.role == "PTH" and d.diameter_mm <= 0.45)
-    ]
-    tht_hits = [
-        d
-        for d in drills
-        if d.role == "PTH"
-        and (
-            (bool(via_coords) and (round(d.x_mm, 2), round(d.y_mm, 2)) not in via_coords)
-            or (not via_coords and d.diameter_mm > 0.45)
+    if recognized_layer_files == 0:
+        findings.append(
+            Finding(
+                rule_id="CAM-00-EMPTY-GERBER",
+                severity="P0",
+                category="gerber_input",
+                message=f"No recognized RS-274X Gerber or Excellon drill layers found in '{gerber_source}'.",
+                location=str(gerber_source).replace("\\", "/"),
+            )
         )
-    ]
+
+    via_coords = {(round(d.x_mm, 2), round(d.y_mm, 2)) for d in drills if d.role == "VIA"}
+    snap_via_pts: list[tuple[float, float]] = []
+    snap_tht_pts: list[tuple[float, float]] = []
+    if snapshot is not None and not via_coords:
+        for pdoc in snapshot.pcb_documents():
+            for vrec in pdoc.by_type("VIA"):
+                vp = vrec.payload
+                vx_r = vp.get("centerX") if vp.get("centerX") is not None else vp.get("x")
+                vy_r = vp.get("centerY") if vp.get("centerY") is not None else vp.get("y")
+                if vx_r is not None and vy_r is not None:
+                    snap_via_pts.append((_safe_float(vx_r) * MIL_TO_MM, _safe_float(vy_r) * MIL_TO_MM))
+        for pd in snapshot.placed_pads:
+            if pd.has_real_hole or pd.layer_id == 12:
+                snap_tht_pts.append((pd.world_x_mil * MIL_TO_MM, pd.world_y_mil * MIL_TO_MM))
+
+    def _classify_merged_pth(d: DrillHit) -> str:
+        if via_coords:
+            return "VIA" if (round(d.x_mm, 2), round(d.y_mm, 2)) in via_coords else "PTH"
+        if snap_via_pts or snap_tht_pts:
+            near_tht = any(math.hypot(d.x_mm - tx, d.y_mm - ty) <= 0.08 for tx, ty in snap_tht_pts)
+            near_via = any(math.hypot(d.x_mm - vx, d.y_mm - vy) <= 0.08 for vx, vy in snap_via_pts)
+            if near_tht and not near_via:
+                return "PTH"
+            if near_via and not near_tht:
+                return "VIA"
+        return "VIA" if d.diameter_mm <= 0.45 else "PTH"
+
+    via_hits = [d for d in drills if d.role == "VIA" or (d.role == "PTH" and _classify_merged_pth(d) == "VIA")]
+    tht_hits = [d for d in drills if d.role == "PTH" and _classify_merged_pth(d) == "PTH"]
     npth_hits = [d for d in drills if d.role == "NPTH"]
+    if snapshot is not None:
+        for pdoc in snapshot.pcb_documents():
+            for frec in pdoc.by_type("FILL") + pdoc.by_type("POLY"):
+                fp = frec.payload
+                if fp.get("layerId") != 12:
+                    continue
+                pobj = fp.get("path")
+                seq0 = pobj[0] if (isinstance(pobj, list) and pobj and isinstance(pobj[0], list)) else pobj
+                if isinstance(seq0, list) and len(seq0) >= 4 and str(seq0[0]).upper() in {"CIRCLE", "C"}:
+                    hx = _safe_float(seq0[1]) * MIL_TO_MM
+                    hy = _safe_float(seq0[2]) * MIL_TO_MM
+                    hd = 2.0 * abs(_safe_float(seq0[3])) * MIL_TO_MM
+                    if hd >= 2.0 and not any(math.hypot(nh.x_mm - hx, nh.y_mm - hy) <= 0.15 for nh in npth_hits):
+                        npth_hits.append(
+                            DrillHit(x_mm=hx, y_mm=hy, diameter_mm=hd, role="NPTH", source_file=pdoc.source_file)
+                        )
+
+    def _sample_drill_pts(hit: DrillHit) -> list[tuple[float, float]]:
+        if hit.x2_mm is None or hit.y2_mm is None:
+            return [(hit.x_mm, hit.y_mm)]
+        slen = math.hypot(hit.x2_mm - hit.x_mm, hit.y2_mm - hit.y_mm)
+        # Keep centerline sampling dense enough that copper anywhere inside the R+0.22 mm
+        # slot keepout is within margin of a sample point (large-diameter slots must not skip).
+        step = min(0.20, max(0.05, hit.diameter_mm * 0.10))
+        n_steps = max(2, int(math.ceil(slen / step)))
+        return [
+            (hit.x_mm + (hit.x2_mm - hit.x_mm) * k / n_steps, hit.y_mm + (hit.y2_mm - hit.y_mm) * k / n_steps)
+            for k in range(n_steps + 1)
+        ]
 
     all_paste = top_paste + bot_paste
     all_mask = top_mask + bot_mask
@@ -1671,14 +2283,7 @@ def _audit_gerber_source(
     tht_paste_hits = 0
     for hit in tht_hits:
         hr = max(hit.diameter_mm / 2.0, 0.04)
-        sample_pts = [(hit.x_mm, hit.y_mm)]
-        if hit.x2_mm is not None and hit.y2_mm is not None:
-            sample_pts.extend(
-                [
-                    (hit.x2_mm, hit.y2_mm),
-                    ((hit.x_mm + hit.x2_mm) / 2.0, (hit.y_mm + hit.y2_mm) / 2.0),
-                ]
-            )
+        sample_pts = _sample_drill_pts(hit)
         matched_pf = None
         for pf in all_paste:
             if any(pf.contains_point(px, py, margin_mm=hr * 0.5) for px, py in sample_pts):
@@ -1726,16 +2331,17 @@ def _audit_gerber_source(
                     continue
 
             pcomp = pcb_comp_by_des.get(pad.designator) or comp
-            eff_w, eff_h = _effective_pad_size_mm(pad, pcomp)
+            world_deg = _pad_world_angle_deg(pad, pcomp)
+            iw_mm, ih_mm = pad.width_mm, pad.height_mm
+            pad_area = iw_mm * ih_mm
 
             cx_mm = pad.world_x_mil * MIL_TO_MM
             cy_mm = pad.world_y_mil * MIL_TO_MM
-            hw = max(eff_w / 2.0, 0.06)
-            hh = max(eff_h / 2.0, 0.06)
             overlapping_paste = [
-                ps for ps in layer_paste if ps.overlaps_box(cx_mm - hw, cy_mm - hh, cx_mm + hw, cy_mm + hh)
+                ps for ps in layer_paste if ps.overlaps_oriented_rect(cx_mm, cy_mm, iw_mm, ih_mm, world_deg)
             ]
             hit_paste = bool(overlapping_paste)
+            overlap_paste_area = sum(ps.area_mm2 for ps in overlapping_paste)
 
             is_nopaste = (
                 (not comp.add_into_bom)
@@ -1743,6 +2349,7 @@ def _audit_gerber_source(
                 or pad.has_real_hole
                 or pad.is_concentric_tht_pad
             )
+            is_probe_or_fid = pad.designator.upper().startswith(PROBE_FIDUCIAL_PREFIXES)
             if is_nopaste and hit_paste:
                 dnp_paste_leak_count += 1
                 findings.append(
@@ -1761,10 +2368,11 @@ def _audit_gerber_source(
                 )
             elif (
                 not is_nopaste
+                and not is_probe_or_fid
                 and comp.add_into_pcb
                 and comp.mount_type == "SMD"
-                and (eff_w * eff_h >= 0.04)
-                and not hit_paste
+                and (pad_area >= 0.02)
+                and (not hit_paste or overlap_paste_area < min(0.02, 0.25 * pad_area))
             ):
                 missing_smd_paste_count += 1
                 findings.append(
@@ -1774,7 +2382,7 @@ def _audit_gerber_source(
                         category="gerber_missing_paste",
                         message=(
                             f"Populated SMD pad {pad.designator}.{pad.pad_num} ({comp.footprint}) at "
-                            f"({cx_mm:.2f}, {cy_mm:.2f}) mm has 0.000 mm² solder paste in Gerber!"
+                            f"({cx_mm:.2f}, {cy_mm:.2f}) mm has {overlap_paste_area:.3f} mm² solder paste in Gerber (< 0.02 mm²)!"
                         ),
                         location="Gerber_TopPasteMaskLayer.GTP" if pad.layer_id == 1 else "Gerber_BottomPasteMaskLayer.GBP",
                         designator=pad.designator,
@@ -1783,19 +2391,24 @@ def _audit_gerber_source(
             elif (
                 not is_nopaste
                 and comp.mount_type == "SMD"
-                and pad.designator.upper().startswith(("U", "IC"))
-                and pad_count_by_des.get(pad.designator, 0) >= 8
+                and pad.designator.upper().startswith(("U", "IC", "Q"))
                 and hit_paste
             ):
-                long_side = max(eff_w, eff_h)
-                short_side = min(eff_w, eff_h)
+                long_side = max(iw_mm, ih_mm)
+                short_side = min(iw_mm, ih_mm)
                 aspect = long_side / short_side if short_side > 0 else 0.0
-                if long_side >= 2.5 and 0.15 <= short_side <= 0.65 and aspect >= 5.5:
-                    pad_area = eff_w * eff_h
+                if (
+                    pad.designator.upper().startswith(("U", "IC"))
+                    and pad_count_by_des.get(pad.designator, 0) >= 8
+                    and long_side >= 2.5
+                    and 0.15 <= short_side <= 0.65
+                    and aspect >= 5.5
+                ):
+                    major_deg = world_deg if iw_mm >= ih_mm else (world_deg + 90.0)
+                    mrad = math.radians(major_deg)
+                    mux, muy = math.cos(mrad), math.sin(mrad)
                     paste_area = sum(ps.area_mm2 for ps in overlapping_paste)
-                    max_span = max(
-                        (ps.width_mm if eff_w >= eff_h else ps.height_mm) for ps in overlapping_paste
-                    )
+                    max_span = max(ps.projected_span_mm(mux, muy) for ps in overlapping_paste)
                     unseg_span = max_span > 0.85 * long_side and (
                         len(overlapping_paste) == 1 or paste_area > 0.70 * pad_area
                     )
@@ -1815,6 +2428,29 @@ def _audit_gerber_source(
                                 designator=pad.designator,
                             )
                         )
+                elif pad_area >= 2.0:
+                    ep_inner = [
+                        ps
+                        for ps in overlapping_paste
+                        if _dist_point_to_oriented_rect_mm(ps.cx, ps.cy, cx_mm, cy_mm, iw_mm, ih_mm, world_deg) <= 0.08
+                    ]
+                    if ep_inner:
+                        ep_paste_area = sum(ps.area_mm2 for ps in ep_inner)
+                        if ep_paste_area > 0.80 * pad_area:
+                            findings.append(
+                                Finding(
+                                    rule_id="CAM-03",
+                                    severity="P0",
+                                    category="gerber_ep_paste",
+                                    message=(
+                                        f"Large thermal EP {pad.designator}.{pad.pad_num} "
+                                        f"({iw_mm:.2f}x{ih_mm:.2f} mm, area={pad_area:.2f} mm²) has excessive/unsegmented "
+                                        f"Gerber paste ({ep_paste_area:.2f} mm², {ep_paste_area / pad_area:.0%} > 80%)."
+                                    ),
+                                    location="Gerber_TopPasteMaskLayer.GTP" if pad.layer_id == 1 else "Gerber_BottomPasteMaskLayer.GBP",
+                                    designator=pad.designator,
+                                )
+                            )
 
     # 3. CAM-05: Untented/non-plugged via drill falling inside solder mask opening
     via_mask_hits = 0
@@ -1844,14 +2480,7 @@ def _audit_gerber_source(
         if hit.diameter_mm < 2.0:
             continue
         keepout_r = (hit.diameter_mm / 2.0) + 0.22
-        test_pts = [(hit.x_mm, hit.y_mm)]
-        if hit.x2_mm is not None and hit.y2_mm is not None:
-            test_pts.extend(
-                [
-                    (hit.x2_mm, hit.y2_mm),
-                    ((hit.x_mm + hit.x2_mm) / 2.0, (hit.y_mm + hit.y2_mm) / 2.0),
-                ]
-            )
+        test_pts = _sample_drill_pts(hit)
         for cs in copper_shapes:
             if any(cs.contains_point(px, py, margin_mm=keepout_r) for px, py in test_pts):
                 npth_copper_encroachments += 1
@@ -1870,15 +2499,16 @@ def _audit_gerber_source(
                 )
                 break
 
-    # 5. CAM-08-SLOT: Internal .GKO thermal/creepage slots narrower than 1.00 mm (oriented polygon width!)
+    # 5. CAM-08-SLOT: Internal .GKO thermal/creepage slots narrower than 1.00 mm & >=0.35 mm copper pullback
     narrow_slots = 0
     if len(gko_loops) >= 2:
         outer = max(gko_loops, key=lambda s: s.area_mm2)
+        min_slot_pullback = 0.35 if len(copper_layer_files) >= 4 else 0.20
         for lp in gko_loops:
             if lp is outer or lp.area_mm2 >= outer.area_mm2 * 0.8:
                 continue
             slot_w, slot_l = _oriented_slot_dims_mm(lp.pts, lp.width_mm, lp.height_mm)
-            if slot_l >= 1.5 and 0.10 < slot_w < 0.98:
+            if slot_l >= 1.5 and 0.10 < slot_w < 0.995:
                 narrow_slots += 1
                 findings.append(
                     Finding(
@@ -1893,6 +2523,33 @@ def _audit_gerber_source(
                         evidence={"width_mm": round(slot_w, 3), "length_mm": round(slot_l, 3)},
                     )
                 )
+            if slot_l >= 1.5 and slot_l > max(slot_w, 0.01) * 1.4 and len(lp.pts) >= 3 and copper_shapes:
+                edge_samples: list[tuple[float, float]] = []
+                for idx in range(len(lp.pts)):
+                    ax, ay = lp.pts[idx]
+                    bx, by = lp.pts[(idx + 1) % len(lp.pts)]
+                    seg_len = math.hypot(bx - ax, by - ay)
+                    steps = max(1, min(64, int(math.ceil(seg_len / 0.25))))
+                    for st in range(steps):
+                        t = st / steps
+                        edge_samples.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+                if any(
+                    cs.contains_point(vx, vy, margin_mm=min_slot_pullback - 0.02)
+                    for cs in copper_shapes
+                    for vx, vy in edge_samples
+                ):
+                    observations.append(
+                        Finding(
+                            rule_id="CAM-08-SLOT-CLEARANCE",
+                            severity="P1",
+                            category="gko_slot_pullback",
+                            message=(
+                                f"Copper encroaches within {min_slot_pullback:.2f} mm router pullback of internal "
+                                f".GKO slot at ({lp.cx:.2f}, {lp.cy:.2f}) mm."
+                            ),
+                            location=lp.layer_file,
+                        )
+                    )
 
     # 6. CAM-11-SILK-ON-MASK: Gerber silkscreen ink falling inside solder-mask openings
     silk_on_mask_hits = 0
@@ -1901,16 +2558,24 @@ def _audit_gerber_source(
             continue
         for ss in silk_shapes:
             if ss.kind == "STROKE" and len(ss.pts) >= 2:
-                # Test exact stroke segment geometry against each mask opening (avoid diagonal AABB false positives!)
-                hit_mask = any(
-                    ss.overlaps_box(
+                def _stroke_hits_mask(ms: GerberShape) -> bool:
+                    if ms.kind == "FLASH_C":
+                        rm = max(0.0, max(ms.width_mm, ms.height_mm) / 2.0 - 0.03)
+                        return any(
+                            _point_to_segment_dist(
+                                ms.cx, ms.cy, ss.pts[k][0], ss.pts[k][1], ss.pts[k + 1][0], ss.pts[k + 1][1]
+                            )
+                            <= rm + ss.stroke_r_mm
+                            for k in range(len(ss.pts) - 1)
+                        )
+                    return ss.overlaps_box(
                         ms.x1 + min(0.03, ms.width_mm * 0.45),
                         ms.y1 + min(0.03, ms.height_mm * 0.45),
                         ms.x2 - min(0.03, ms.width_mm * 0.45),
                         ms.y2 - min(0.03, ms.height_mm * 0.45),
                     )
-                    for ms in mask_shapes
-                )
+
+                hit_mask = any(_stroke_hits_mask(ms) for ms in mask_shapes)
             else:
                 inset_x = min(0.03, ss.width_mm * 0.45)
                 inset_y = min(0.03, ss.height_mm * 0.45)
@@ -1963,12 +2628,18 @@ def _finding_matches_deviation(f: Finding, d: Deviation) -> bool:
         if not f.net or d.net.strip().upper() != f.net.strip().upper():
             return False
     d_loc = (d.location or "").strip()
-    if d_loc:
-        loc_match = bool(f.location and (d_loc == f.location.strip() or d_loc in f.location))
-        des_match = bool(f.designator and d_loc.upper() == f.designator.strip().upper())
-        if not (loc_match or des_match):
-            return False
-    return True
+    if not d_loc:
+        return False
+    f_loc = (f.location or "").strip()
+    exact_loc = bool(f_loc and (d_loc.lower() == f_loc.lower() or d_loc.lower() == Path(f_loc).name.lower()))
+    des_tokens = {t.strip().upper() for t in (f.designator or "").split(",") if t.strip()}
+    des_match = bool(des_tokens and d_loc.upper() in des_tokens)
+    coord_or_qual_match = (
+        len(d_loc) >= 5
+        and any(ch in d_loc for ch in ("(", ")", ":"))
+        and ((bool(f_loc) and d_loc in f_loc) or (d_loc in f.message))
+    )
+    return exact_loc or des_match or coord_or_qual_match
 
 
 def run_cam_dfm_gate(
@@ -1983,6 +2654,16 @@ def run_cam_dfm_gate(
     metrics: dict[str, Any] = {}
 
     if snapshot is not None:
+        for inv_err in snapshot.input_validation_errors():
+            findings.append(
+                Finding(
+                    rule_id="CAM-WAL-01",
+                    severity="P0",
+                    category="invalid_project_input",
+                    message=inv_err,
+                    location=snapshot.root_path,
+                )
+            )
         pcb_docs = snapshot.pcb_documents()
         metrics["pcb_document_count"] = len(pcb_docs)
         f_list, o_list, cnt = _audit_pcb_snapshot(snapshot)
@@ -1994,7 +2675,13 @@ def run_cam_dfm_gate(
         gpath = Path(gerber_dir).resolve()
         if gpath.is_dir() or (gpath.is_file() and zipfile.is_zipfile(gpath)):
             g_findings, g_obs, g_metrics = _audit_gerber_source(gpath, snapshot=snapshot)
-            findings.extend(g_findings)
+            wal_ep_cam03_des = {
+                f.designator for f in findings if f.rule_id == "CAM-03" and f.designator
+            }
+            for gf in g_findings:
+                if gf.rule_id == "CAM-03" and gf.category == "gerber_ep_paste" and gf.designator in wal_ep_cam03_des:
+                    continue
+                findings.append(gf)
             observations.extend(g_obs)
             metrics.update(g_metrics)
         else:
@@ -2011,7 +2698,7 @@ def run_cam_dfm_gate(
     fv_errors = 0
     for fv in format_validate_results or []:
         if not fv.get("ok"):
-            err_cnt = max(int(fv.get("error_count", 1)), 1)
+            err_cnt = max(int(fv.get("error_count") or 1), 1)
             fv_errors += err_cnt
             findings.append(
                 Finding(

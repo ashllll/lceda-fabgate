@@ -37,18 +37,20 @@ BUCK_5V_TOKENS = ("TPS54202", "TPS54302", "MP2315", "MP1584", "SY8303", "LM2596"
 SCHOTTKY_TOKENS = ("SS54", "SS34", "SS24", "SS14", "B5819", "1N5819", "MBR", "BAT54", "SL44", "B540")
 POWER_SCHOTTKY_TOKENS = tuple(t for t in SCHOTTKY_TOKENS if t != "BAT54")
 DCDC_IC_TOKENS = ("TPS5528", "TPS54", "LM51", "LM25", "MP23", "MP15", "SGM62", "SY8", "MT36", "TPS61")
-UNIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?A\b", re.IGNORECASE)
-BIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?CA\b", re.IGNORECASE)
+UNIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?A(?:T\dG|TR|-E3|-M3)?\b", re.IGNORECASE)
+BIDIR_TVS_RE = re.compile(r"\b(?:SMF|SMAJ|SMBJ|SMCJ|P4SMA|P6KE)\d+(?:\.\d+)?CA(?:T\dG|TR|-E3|-M3)?\b", re.IGNORECASE)
 PG_FAULT_NET_RE = re.compile(r"(?:^|_)(?:PG|PGOOD|POWER_?GOOD|FAULT|NFAULT|PG_STAT)(?:$|_)", re.IGNORECASE)
-EXT_VBUS_NET_RE = re.compile(r"(?:VBUS_?EXT|EXT_?VBUS|USB_?EXT_?5V|J\d+_?VBUS)", re.IGNORECASE)
+EXT_VBUS_NET_RE = re.compile(r"(?:VBUS_?EXT|EXT_?VBUS|USB_?EXT_?5V|J\d+_?VBUS|CN\d+_?VBUS)", re.IGNORECASE)
 USB_VBUS_NET_RE = re.compile(r"(?:^|_)(?:VBUS|USB_?5V|USB_?VBUS)(?:$|_)", re.IGNORECASE)
+USB_DATA_NET_RE = re.compile(r"(?:D\+|D-|_DP$|_DM$|_DN$|USB_?DP|USB_?D[MN])", re.IGNORECASE)
 USB_SIGNAL_NET_RE = re.compile(r"(?:USB|VBUS|D\+|D-|_DP$|_DM$|_DN$)", re.IGNORECASE)
 MCU_EN_NET_RE = re.compile(
-    r"(?:^|_)(?:XIAO_?EN|CHIP_?PU|MCU_?EN|ESP_?EN|NRST|NRESET|MCU_?RST|ESP_?RST|RESET|RST)(?:$|_)|^EN$",
+    r"(?:^|_)(?:XIAO_?EN|CHIP_?PU|MCU_?EN|ESP_?EN|NRST|NRESET|MCU_?RST|ESP_?RST|RESET|RST|EN)(?:$|_)",
     re.IGNORECASE,
 )
 LOCAL_VCC_NET_RE = re.compile(r"(?:^|_)VCC(?:_|$)|INTVCC|DRVCC|(?:^|_)VDD(?:_|$)|VREG", re.IGNORECASE)
-RAW_BAT_CONN_RE = re.compile(r"^(?:J_?BAT|BAT\d*|BT\d*|CN_?BAT|J_?DC|DC\d*)", re.IGNORECASE)
+RAW_BAT_CONN_RE = re.compile(r"^(?:J_?BAT|BAT\d*|BT\d*|CN_?BAT|J_?DC|DC\d*|J_?PWR|J_?VIN|CN_?PWR)", re.IGNORECASE)
+FUSE_DES_RE = re.compile(r"^(?:F\d+|PTC\d+|FUSE\d*|FB\d+)$", re.IGNORECASE)
 
 
 @dataclass
@@ -64,28 +66,19 @@ class KeepoutCorridorSpec:
 
 
 def _parse_resistance_ohms(text: str) -> float | None:
-    """Parse common resistor value strings (`2.2kΩ`, `100k 1%`, `4.7kΩ ±5% 0402`, `4K7`, `100R`, `0R`)."""
-    cleaned = (
-        (text or "")
-        .replace("\u2126", "")
-        .replace("\u03a9", "")
-        .replace("Ω", "")
-        .replace("OHM", "")
-        .replace("ohm", "")
-        .strip()
-    )
+    """Parse resistor values (`10 kΩ`, `1 MΩ`, `100 mΩ`, `47kOhm`, `100k_0402`, `R010`, `4K7`, `0R`)."""
+    cleaned = re.sub(r"(?:\u2126|\u03a9|Ω|ohms?)", "", (text or ""), flags=re.IGNORECASE).strip()
+    # Strip package/footprint suffix such as `100k_0402` or `4K7_0603` before RKM parsing.
+    cleaned = cleaned.split("_", 1)[0].strip()
     if not cleaned:
         return None
-    # Extract leading value token before whitespace, tolerance (±/%), or package notes
-    lead = re.split(r"[\s,;/±%()]+", cleaned, maxsplit=1)[0].strip()
-    if not lead:
-        return None
-    m_rk = re.match(r"^(\d+)([RrKkMm])(\d+)$", lead)
-    if m_rk:
-        raw_u = m_rk.group(2)
-        mult = 1e-3 if raw_u == "m" else {"R": 1.0, "K": 1e3, "M": 1e6}[raw_u.upper()]
-        return float(f"{m_rk.group(1)}.{m_rk.group(3)}") * mult
-    m = re.match(r"^(\d+(?:\.\d+)?)([RrKkMm]?)(?:[Rr]?)$", lead)
+    m_rad = re.match(r"^(\d*)([RrKkMm])(\d+)(?:$|[\s,;/±%()_])", cleaned)
+    if m_rad and (m_rad.group(1) != "" or m_rad.group(2).upper() == "R"):
+        whole = m_rad.group(1) or "0"
+        raw_u = m_rad.group(2)
+        mult = 1e-3 if (raw_u == "m" and whole != "0") else {"R": 1.0, "K": 1e3, "M": 1e6}[raw_u.upper()]
+        return float(f"{whole}.{m_rad.group(3)}") * mult
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([RrKkMm]?)(?:[Rr]?)(?:$|[\s,;/±%()_])", cleaned)
     if not m:
         return None
     val = float(m.group(1))
@@ -126,7 +119,13 @@ def evaluate_z_axis_stackup(spec: ZAxisStackupSpec) -> tuple[bool, dict[str, flo
     crush_limit = spec.pogo_bottom_out_h_mm + spec.min_crush_margin_mm
     open_limit = spec.pogo_free_h_mm - spec.min_compress_margin_mm
 
-    geom_valid = spec.pogo_bottom_out_h_mm < spec.pogo_free_h_mm
+    geom_valid = (
+        spec.pogo_free_h_mm > 0.0
+        and spec.pogo_bottom_out_h_mm > 0.0
+        and spec.min_crush_margin_mm >= 0.0
+        and spec.min_compress_margin_mm >= 0.0
+        and spec.pogo_bottom_out_h_mm < spec.pogo_free_h_mm
+    )
     work_valid = (
         True
         if spec.pogo_work_h_mm is None
@@ -210,6 +209,7 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
     comp_to_nets, net_to_comps = _build_connectivity(snapshot, populated_des)
 
     # ELEC-03: Rail-clamping ESD (e.g. USBLC6-2SC6) tied directly to external VBUS without dual-Schottky OR bias
+    gnd_like = {"GND", "PGND", "AGND", "DGND", "VSS", "BAT_NEG", "BAT-", "B-"}
     or_diode_des = {
         c.designator for c in comps if any(tok in _comp_text(c) for tok in DUAL_SCHOTTKY_OR_TOKENS)
     }
@@ -220,7 +220,11 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
         c.designator
         for c in comps
         if c.designator.upper().startswith(("J", "CN", "USB"))
-        and any(tok in _comp_text(c) for tok in ("USB", "TYPE-C", "TYPEC", "VBUS"))
+        and not c.designator.upper().startswith("JX")
+        and (
+            any(tok in _comp_text(c) for tok in ("USB", "TYPE-C", "TYPEC", "VBUS"))
+            or any(USB_DATA_NET_RE.search(n) for n in comp_to_nets.get(c.designator, set()))
+        )
     }
     # Track which pad numbers of common-cathode OR diodes (e.g. BAT54C pin 3 = cathode, pins 1/2 = anodes) sit on each net
     or_diode_pads_on_net: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -233,20 +237,47 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
         # If a raw external USB connector connects directly to this net, it is un-isolated VBUS_EXT!
         if peers & usb_conn_des:
             return False
-        # Check common-cathode OR diode: must NOT connect ONLY via anode pin(s) 1/2 (pin 3/K/C is common cathode)
+        # Common-cathode OR diode must drive net_name from cathode AND receive >=2 distinct non-GND anode rails!
         for od in peers & or_diode_des:
             pnums = or_diode_pads_on_net.get((od, net_name), set())
-            if not pnums or any(pn in {"3", "K", "C", "CAT", "CATHODE"} for pn in pnums):
+            cathode_ok = not pnums or any(pn in {"3", "K", "C", "CAT", "CATHODE"} for pn in pnums)
+            anode_rails = {
+                n for n in comp_to_nets.get(od, set()) if n != net_name and n.upper() not in gnd_like
+            }
+            if cathode_ok and len(anode_rails) >= 2:
                 return True
-        if len(peers & all_schottky_des) >= 2:
+        distinct_schottky_anodes: set[str] = set()
+        for sd in peers & all_schottky_des:
+            distinct_schottky_anodes.update(
+                n for n in comp_to_nets.get(sd, set()) if n != net_name and n.upper() not in gnd_like
+            )
+        if len(peers & all_schottky_des) >= 2 and len(distinct_schottky_anodes) >= 2:
             return True
+        return False
+
+    def _is_raw_ext_vbus(net_name: str) -> bool:
+        return bool(
+            EXT_VBUS_NET_RE.search(net_name)
+            or (USB_VBUS_NET_RE.search(net_name) and bool(net_to_comps.get(net_name, set()) & usb_conn_des))
+        )
+
+    def _touches_ext_vbus_via_diode(net_name: str) -> bool:
+        for d_peer in net_to_comps.get(net_name, set()) & (or_diode_des | all_schottky_des):
+            for other_n in comp_to_nets.get(d_peer, set()) - {net_name}:
+                if _is_raw_ext_vbus(other_n):
+                    return True
         return False
 
     for c in comps:
         txt = _comp_text(c)
         if any(tok in txt for tok in RAIL_CLAMP_ESD_TOKENS):
             nets = comp_to_nets.get(c.designator, set())
-            ext_vbus_nets = [n for n in nets if EXT_VBUS_NET_RE.search(n)]
+            ext_vbus_nets = sorted(
+                n
+                for n in nets
+                if n.upper() not in gnd_like
+                and (_is_raw_ext_vbus(n) or _touches_ext_vbus_via_diode(n))
+            )
             if ext_vbus_nets:
                 wired_or = all(_is_protected_or_rail(n) for n in ext_vbus_nets)
                 if not wired_or:
@@ -296,11 +327,36 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
                             )
                         )
 
-    # ELEC-02: 5V Buck shorted directly onto USB VBUS (series Schottky requires separate VOUT_BUCK vs USB_VBUS nets!)
+    # ELEC-02: 5V Buck output shorted onto USB VBUS (traverses SW -> L* -> VOUT so VIN=USB_VBUS is never false-flagged!)
+    inductors = [
+        d
+        for d in populated_des
+        if re.match(r"^L(?!ED)[A-Z_]*\d+$", d, re.IGNORECASE)
+    ]
     for c in comps:
         if any(tok in _comp_text(c) for tok in BUCK_5V_TOKENS):
-            nets = comp_to_nets.get(c.designator, set())
-            direct_vbus = sorted(n for n in nets if USB_VBUS_NET_RE.search(n))
+            ic_nets = {n for n in comp_to_nets.get(c.designator, set()) if n.upper() not in gnd_like}
+            inductor_out_nets: set[str] = set()
+            has_attached_inductor = False
+            for l_des in inductors:
+                l_nets = {n for n in comp_to_nets.get(l_des, set()) if n.upper() not in gnd_like}
+                shared_sw = ic_nets & l_nets
+                if shared_sw:
+                    has_attached_inductor = True
+                    inductor_out_nets.update(l_nets - shared_sw)
+            if has_attached_inductor:
+                candidate_vout_nets = inductor_out_nets
+            else:
+                # Minimal 0-inductor fixture fallback (exclude pins named VIN/IN/EN)
+                vin_nets = {
+                    pad.net_name.strip()
+                    for pad in snapshot.placed_pads
+                    if pad.designator == c.designator
+                    and pad.net_name
+                    and str(pad.pad_num or "").strip().upper() in {"VIN", "IN", "PVIN", "EN"}
+                }
+                candidate_vout_nets = ic_nets - vin_nets
+            direct_vbus = sorted(n for n in candidate_vout_nets if USB_VBUS_NET_RE.search(n))
             if direct_vbus:
                 findings.append(
                     Finding(
@@ -308,7 +364,7 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
                         severity="P0",
                         category="electrical_backfeed",
                         message=(
-                            f"Buck regulator {c.designator} ({c.manufacturer_part or c.value}) connects directly "
+                            f"Buck regulator {c.designator} ({c.manufacturer_part or c.value}) output connects directly "
                             f"to USB rail {direct_vbus} without series reverse-blocking Schottky isolation."
                         ),
                         location=c.source_file,
@@ -358,10 +414,18 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
                 )
             )
 
-    # ELEC-05: External USB/cable connector exposing unisolated MCU EN/CHIP_PU/NRST
+    # ELEC-05: External USB/cable connector exposing unisolated (< 1 kΩ) MCU EN/CHIP_PU/NRST
+    def _is_mcu_reset_endpoint(des_name: str) -> bool:
+        du = des_name.upper()
+        return du.startswith(("U", "IC", "MCU", "MOD", "PG", "JX", "J_XIAO", "J_MCU")) or du in {
+            "TP_EN",
+            "TP_RST",
+            "TP_NRST",
+        }
+
     for c in comps:
         des = c.designator
-        if not des.upper().startswith(("J", "CN", "USB")) or des.upper().startswith("JX"):
+        if not des.upper().startswith(("J", "CN", "USB")) or des.upper().startswith(("JX", "J_XIAO", "J_MCU")):
             continue
         cnets = comp_to_nets.get(des, set())
         if not any(USB_SIGNAL_NET_RE.search(n) for n in cnets):
@@ -370,57 +434,76 @@ def _scan_electrical_pitfalls(snapshot: ProjectSnapshot) -> tuple[list[Finding],
             if not MCU_EN_NET_RE.search(net):
                 continue
             peers = net_to_comps.get(net, set()) - {des}
-            direct_mcu_or_pogo = [
-                p
-                for p in peers
-                if p.upper().startswith(("U", "IC", "PG", "JX"))
-                or p.upper() in {"TP_EN", "TP_RST", "TP_NRST"}
-            ]
-            if direct_mcu_or_pogo:
+            exposed_targets = [p for p in peers if _is_mcu_reset_endpoint(p)]
+            # Also trace 1-hop across low-value (< 950 Ω, e.g. 0R/100R) series resistors!
+            for r_peer in sorted(p for p in peers if p.upper().startswith("R")):
+                rc = comp_by_des.get(r_peer)
+                r_ohms = _parse_resistance_ohms(rc.value if rc else "")
+                if r_ohms is not None and r_ohms < 950.0:
+                    for far_net in comp_to_nets.get(r_peer, set()) - {net}:
+                        if far_net.upper() in gnd_like:
+                            continue
+                        far_targets = [
+                            fp for fp in (net_to_comps.get(far_net, set()) - {r_peer, des}) if _is_mcu_reset_endpoint(fp)
+                        ]
+                        exposed_targets.extend(far_targets)
+            if exposed_targets:
+                uniq_targets = sorted(set(exposed_targets))
                 findings.append(
                     Finding(
                         rule_id="ELEC-05",
                         severity="P0",
                         category="electrical_reset_isolation",
                         message=(
-                            f"External USB connector {des} exposes MCU enable/reset net '{net}' directly to "
-                            f"{sorted(direct_mcu_or_pogo)} without series >=1kΩ resistor isolation "
+                            f"External USB connector {des} exposes MCU enable/reset net '{net}' to "
+                            f"{uniq_targets} without series >=1kΩ resistor isolation "
                             "(standard 5P OTG cable shorts Pin 4 ID=GND and holds MCU permanently in reset)."
                         ),
                         location=c.source_file,
                         designator=des,
                         net=net,
-                        evidence={"connected_targets": sorted(direct_mcu_or_pogo)},
+                        evidence={"connected_targets": uniq_targets},
                     )
                 )
 
-    # ELEC-06: Unidirectional TVS directly across raw battery input connector net
-    gnd_like = {"GND", "PGND", "AGND", "BAT_NEG", "BAT-", "B-"}
+    # ELEC-06: Unidirectional TVS across raw battery/DC input net (direct OR 1-hop downstream of 2-pin fuse F*/PTC*)
+    reported_elec06: set[tuple[str, str]] = set()
     for c in comps:
         if not RAW_BAT_CONN_RE.match(c.designator or ""):
             continue
         pos_nets = [n for n in comp_to_nets.get(c.designator, set()) if n.upper() not in gnd_like]
+        raw_input_nets: list[str] = []
         for pnet in sorted(pos_nets):
-            peers = net_to_comps.get(pnet, set()) - {c.designator}
+            raw_input_nets.append(pnet)
+            for f_peer in sorted(net_to_comps.get(pnet, set()) - {c.designator}):
+                if FUSE_DES_RE.match(f_peer):
+                    for post_fuse_net in sorted(comp_to_nets.get(f_peer, set()) - {pnet}):
+                        if post_fuse_net.upper() not in gnd_like and post_fuse_net not in raw_input_nets:
+                            raw_input_nets.append(post_fuse_net)
+        for rnet in raw_input_nets:
+            peers = net_to_comps.get(rnet, set()) - {c.designator}
             for peer in sorted(peers):
+                if (peer, rnet) in reported_elec06:
+                    continue
                 pc = comp_by_des.get(peer)
                 if pc is None:
                     continue
                 ptxt = _comp_text(pc)
                 if UNIDIR_TVS_RE.search(ptxt) and not BIDIR_TVS_RE.search(ptxt):
+                    reported_elec06.add((peer, rnet))
                     findings.append(
                         Finding(
                             rule_id="ELEC-06",
                             severity="P0",
                             category="electrical_reverse_polarity",
                             message=(
-                                f"Unidirectional TVS {peer} ({pc.manufacturer_part or pc.value}) sits directly on raw "
-                                f"battery connector {c.designator} net '{pnet}' upstream of any reverse-polarity protection "
-                                "(reverse battery forward-conducts TVS to -0.8..-1.5V, shorting cell & exceeding -0.3V abs-max)."
+                                f"Unidirectional TVS {peer} ({pc.manufacturer_part or pc.value}) sits on raw "
+                                f"battery/DC input connector {c.designator} rail '{rnet}' upstream of reverse-polarity protection "
+                                "(reverse input forward-conducts TVS to -0.8..-1.5V, shorting supply & exceeding -0.3V abs-max)."
                             ),
                             location=pc.source_file,
                             designator=peer,
-                            net=pnet,
+                            net=rnet,
                         )
                     )
 
@@ -502,7 +585,7 @@ def _scan_mechanical_pitfalls(
 ) -> list[Finding]:
     """Check `MECH-02` narrow-pitch pogo diameter clearance (THT & SMD pogos) and `MECH-03` 3D plug keepout corridors."""
     findings: list[Finding] = []
-    auth_comps = snapshot.authoritative_components()
+    auth_comps = [c for c in snapshot.authoritative_components() if c.domain == "PCB"]
     pogos = [
         c
         for c in auth_comps
@@ -607,6 +690,29 @@ def run_elec_mech_gate(
     observations: list[Finding] = []
     z_results: list[dict[str, Any]] = []
 
+    for inv_err in snapshot.input_validation_errors():
+        findings.append(
+            Finding(
+                rule_id="G3-00-INVALID-PROJECT",
+                severity="P0",
+                category="invalid_project_input",
+                message=inv_err,
+                location=snapshot.root_path,
+            )
+        )
+
+    no_pcb_netlist = not snapshot.placed_pads and not snapshot.pcb_documents()
+    if no_pcb_netlist and snapshot.sch_documents():
+        observations.append(
+            Finding(
+                rule_id="ELEC-OBS-NO-PCB-NETLIST",
+                severity="P1",
+                category="electrical_unverified",
+                message="Input contains only schematic sheet(s) without synced PCB pad netlist; ELEC-01..09 & MECH-02..03 require PCB netlist.",
+                location=snapshot.root_path,
+            )
+        )
+
     elec_f, elec_o = _scan_electrical_pitfalls(snapshot)
     findings.extend(elec_f)
     observations.extend(elec_o)
@@ -623,6 +729,14 @@ def run_elec_mech_gate(
                 raw = json.loads(cfg_p.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     raise ValueError(f"Expected JSON object at root, got {type(raw).__name__}")
+                known_s3_keys = {"keepout_corridors", "z_axis_stacks", "signoff_items"}
+                if not (known_s3_keys & set(raw.keys())):
+                    raise ValueError(
+                        "Stage 3 config must contain at least one of: keepout_corridors, z_axis_stacks, signoff_items"
+                    )
+                for k_list in known_s3_keys:
+                    if k_list in raw and raw[k_list] is not None and not isinstance(raw[k_list], list):
+                        raise ValueError(f"'{k_list}' must be a JSON list")
                 for item in raw.get("keepout_corridors", []) or []:
                     if not isinstance(item, dict):
                         raise ValueError("keepout_corridors entry must be a JSON object")
@@ -721,7 +835,7 @@ def run_elec_mech_gate(
         )
 
     has_p0 = any(f.severity == "P0" for f in findings)
-    status = "FAIL" if has_p0 else "PASS"
+    status = "FAIL" if has_p0 else ("WARN" if (no_pcb_netlist and snapshot.sch_documents()) else "PASS")
 
     return GateResult(
         gate_id="G3-ELEC-MECH",

@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .models import FabGateReport
+from .models import FabGateReport, Finding
+from .safe_autofix import _atomic_write_bytes
 
 VERDICT_LABELS = {
     "RELEASE_ALLOWED": "PASS — RELEASE ALLOWED (All Hard Gates Verified)",
@@ -16,9 +17,31 @@ VERDICT_LABELS = {
 }
 
 
+def _md_inline(val: Any) -> str:
+    return str(val if val is not None else "").replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
+def _md_code(val: Any) -> str:
+    return _md_inline(val).replace("`", "'")
+
+
 def _md_cell(val: Any) -> str:
-    """Escape pipe characters and newlines for safe Markdown table cells."""
-    return str(val if val is not None else "").replace("\r\n", " ").replace("\n", " ").replace("|", "\\|")
+    """Escape pipe characters, CR/LF, and backticks for safe Markdown table cells."""
+    return _md_code(val).replace("|", "\\|")
+
+
+def _finding_ctx_tag(f: Finding) -> str:
+    parts: list[str] = []
+    if f.location:
+        parts.append(f"@ `{_md_code(f.location)}`")
+    meta: list[str] = []
+    if f.designator:
+        meta.append(f"des=`{_md_code(f.designator)}`")
+    if f.net:
+        meta.append(f"net=`{_md_code(f.net)}`")
+    if meta:
+        parts.append(f"({', '.join(meta)})")
+    return (" " + " ".join(parts)) if parts else ""
 
 
 def _format_preview_path(img_path: str, base_dir: str | Path | None) -> str:
@@ -40,12 +63,12 @@ def render_markdown_report(
     """Render a clear, multi-caliber Markdown release report."""
     verdict = VERDICT_LABELS.get(report.release_verdict, report.release_verdict)
     lines: list[str] = [
-        f"# LCEDA-FabGate Pre-Fab Audit Report — `{report.project_name}`",
+        f"# LCEDA-FabGate Pre-Fab Audit Report — `{_md_code(report.project_name)}`",
         "",
         f"- **Release Verdict**: **{verdict}** (`{report.release_verdict}`)",
-        f"- **Project Path**: `{report.project_path}`",
+        f"- **Project Path**: `{_md_code(report.project_path)}`",
         f"- **Input SHA-256**: `{report.input_sha256 or 'N/A'}`",
-        f"- **FabGate Version**: `{report.fabgate_version}`",
+        f"- **FabGate Version**: `{_md_code(report.fabgate_version)}`",
         f"- **Summary Counts**: Hard Blocking P0 = `{report.total_p0_findings}` | "
         f"Observations = `{report.total_observations}` | Deviations = `{report.total_deviations}`",
     ]
@@ -55,7 +78,16 @@ def render_markdown_report(
             if report.eda_client.ok
             else "Not detected / unavailable"
         )
-        lines.append(f"- **Detected EDA CLI**: `{cli_str}`")
+        lines.append(f"- **Detected EDA CLI**: `{_md_code(cli_str)}`")
+        for w in report.eda_client.warnings:
+            lines.append(f"- **EDA CLI Warning**: {_md_inline(w)}")
+    if report.doctor:
+        doc_str = (
+            f"connected={report.doctor.connected}, mode={report.doctor.run_mode or 'N/A'}, versionMatch={report.doctor.version_match}"
+            if report.doctor.ok
+            else f"disconnected ({report.doctor.error or 'N/A'})"
+        )
+        lines.append(f"- **EDA Bridge Doctor**: `{_md_code(doc_str)}`")
     lines.append("")
 
     # Gate matrix
@@ -154,8 +186,10 @@ def render_markdown_report(
     else:
         for gid, f in all_findings:
             fix_tag = " `[autofixable]`" if f.autofix_supported else ""
-            loc = f" @ `{f.location}`" if f.location else ""
-            lines.append(f"- **[{f.severity}] `{f.rule_id}`** ({gid}){fix_tag}{loc}: {f.message}")
+            ctx = _finding_ctx_tag(f)
+            lines.append(
+                f"- **[{f.severity}] `{_md_code(f.rule_id)}`** ({_md_code(gid)}){fix_tag}{ctx}: {_md_inline(f.message)}"
+            )
     lines.append("")
 
     # Observations
@@ -166,7 +200,8 @@ def render_markdown_report(
         lines.append("- None.")
     else:
         for gid, o in all_obs:
-            lines.append(f"- **[{o.severity}] `{o.rule_id}`** ({gid}): {o.message}")
+            ctx = _finding_ctx_tag(o)
+            lines.append(f"- **[{o.severity}] `{_md_code(o.rule_id)}`** ({_md_code(gid)}){ctx}: {_md_inline(o.message)}")
     lines.append("")
 
     # Deviations
@@ -178,8 +213,8 @@ def render_markdown_report(
     else:
         for gid, d in all_dev:
             lines.append(
-                f"- **`{d.rule_id}`** ({gid}) @ `{d.location}` (net=`{d.net or 'N/A'}`): "
-                f"{d.measured_geometry} — {d.reason_unfixable}. Retest: {d.retest_condition}"
+                f"- **`{_md_code(d.rule_id)}`** ({_md_code(gid)}) @ `{_md_code(d.location)}` (net=`{_md_code(d.net or 'N/A')}`): "
+                f"{_md_inline(d.measured_geometry)} — {_md_inline(d.reason_unfixable)}. Retest: {_md_inline(d.retest_condition)}"
             )
     lines.append("")
 
@@ -188,9 +223,9 @@ def render_markdown_report(
         lines.append(f"## {sec_num}. PCB 2D & 3D Visual Previews")
         lines.append("")
         for key, img_path in sorted(report.preview_artifacts.items()):
-            disp_path = _format_preview_path(img_path, base_dir)
-            lines.append(f"- **{key}**: `{disp_path}`")
-            lines.append(f"  ![{key}]({disp_path})")
+            disp_path = _md_inline(_format_preview_path(img_path, base_dir))
+            lines.append(f"- **{_md_inline(key)}**: `{_md_code(disp_path)}`")
+            lines.append(f"  ![{_md_cell(key)}](<{disp_path}>)")
         lines.append("")
         sec_num += 1
 
@@ -200,7 +235,7 @@ def render_markdown_report(
         lines.append("- None — all configured hard gates were verified.")
     else:
         for item in report.unverified_boundaries:
-            lines.append(f"- {item}")
+            lines.append(f"- {_md_inline(item)}")
     lines.append("")
     return "\n".join(lines)
 
@@ -220,9 +255,9 @@ def write_reports(
     if before_report is not None:
         payload["before_report"] = before_report.to_dict()
 
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(
-        render_markdown_report(report, before_report=before_report, base_dir=out),
-        encoding="utf-8",
+    _atomic_write_bytes(json_path, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+    _atomic_write_bytes(
+        md_path,
+        render_markdown_report(report, before_report=before_report, base_dir=out).encode("utf-8"),
     )
     return json_path, md_path

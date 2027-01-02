@@ -308,8 +308,12 @@ def test_cam_pad_angle_standalone_d03_lpc_cutout_stroke_npth_and_empty_gtp(tmp_p
     gko_lines.append("M02*")
     (gdir / "Gerber_BoardOutlineLayer.GKO").write_text("\n".join(gko_lines) + "\n", encoding="utf-8")
 
-    # Empty .GTP with a populated SMD component must trigger CAM-02-MISSING-PASTE!
-    (gdir / "Gerber_TopPasteMaskLayer.GTP").write_text("%MOMM*%\n%FSLAX44Y44*%\nM02*\n", encoding="utf-8")
+    # Directional paste flash at (13.30, 12.70) mm lies INSIDE an unrotated 0° 60x30mil pad at (12.70, 12.70) mm
+    # ([11.938..13.462] x [12.319..13.081]), but OUTSIDE the padAngle=90 rotated pad ([12.319..13.081] x [11.938..13.462])!
+    (gdir / "Gerber_TopPasteMaskLayer.GTP").write_text(
+        "%MOMM*%\n%FSLAX44Y44*%\n%ADD10R,0.3000X0.3000*%\nD10*\nX133000Y127000D03*\nM02*\n",
+        encoding="utf-8",
+    )
 
     proj = tmp_path / "cam_proj"
     (proj / "pcb").mkdir(parents=True)
@@ -332,7 +336,15 @@ def test_cam_pad_angle_standalone_d03_lpc_cutout_stroke_npth_and_empty_gtp(tmp_p
     npth_findings = [f for f in gate.findings if f.rule_id == "CAM-07-NPTH"]
     assert len(npth_findings) == 1 and abs(npth_findings[0].evidence["x_mm"] - 30.0) < 0.1
     assert any(f.rule_id == "CAM-08-SLOT" for f in gate.findings), "45-deg 0.6mm narrow GKO slot missed!"
-    assert any(f.rule_id == "CAM-02-MISSING-PASTE" for f in gate.findings), "Empty .GTP missed missing SMD paste!"
+    assert any(f.rule_id == "CAM-02-MISSING-PASTE" for f in gate.findings), "Displaced X flash falsely matched padAngle=90 pad!"
+
+    # Moving the paste flash to (12.70, 13.30) mm lies INSIDE the padAngle=90 pad (and OUTSIDE an unrotated 0° pad) -> 0 missing paste!
+    (gdir / "Gerber_TopPasteMaskLayer.GTP").write_text(
+        "%MOMM*%\n%FSLAX44Y44*%\n%ADD10R,0.3000X0.3000*%\nD10*\nX127000Y133000D03*\nM02*\n",
+        encoding="utf-8",
+    )
+    gate_rot_ok = run_cam_dfm_gate(snapshot=snap, gerber_dir=gdir)
+    assert not any(f.rule_id == "CAM-02-MISSING-PASTE" for f in gate_rot_ok.findings), "padAngle=90 rotated paste flash rejected!"
 
     # Documented deviation on CAM-08-SLOT must waive that blocking finding into deviations!
     dev = Deviation(
@@ -827,15 +839,15 @@ def test_detector_ranking_doctor_connected_cli_ratlines_object_and_case3_real_41
     md = render_markdown_report(rep)
     assert "--" not in md.split("Δ =")[1].splitlines()[0]
 
-    # 6. Case 3 must have an authentic .eprj3 manifest and pass official format validate --lenient when CLI exists
+    # 6. Case 3 must have an authentic .eprj3 manifest and pass strict official format validate (including .ecfg!) when CLI exists
     c3_proj = CASES_DIR / "case3_defect_injection" / "project"
     assert list(c3_proj.glob("*.eprj3")), "Case 3 lacks an authentic .eprj3 project manifest!"
     live_runner = EdaCliRunner()
     if live_runner.available:
         for doc_f in sorted(c3_proj.rglob("*")):
-            if doc_f.suffix.lower() in {".esch2", ".epcb2", ".epan2"}:
-                fv = live_runner.format_validate(doc_f, lenient=True)
-                assert fv["ok"] is True, f"Case 3 {doc_f.name} failed format validate: {fv}"
+            if doc_f.suffix.lower() in {".esch2", ".epcb2", ".epan2", ".ecfg"}:
+                fv = live_runner.format_validate(doc_f, lenient=False)
+                assert fv["ok"] is True, f"Case 3 {doc_f.name} failed strict format validate: {fv}"
 
 
 def test_autofix_cold_reopen_mfg_export_failure_fails_closed(tmp_path: Path) -> None:
